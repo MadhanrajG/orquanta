@@ -4,6 +4,13 @@
 **Branch:** main · **HEAD:** f6c85f7 (local commits only; NOT pushed)
 **Owner boundary:** engineering executes; owner approves git release, credentials, spend, protected files.
 
+## Cycle 2026-12-05 (cont.) — Gate 2C/3 RESOLVED (self-contained + green)
+
+- Applied H1 fix in `v4/conftest.py`: in-memory no-op Redis blacklist installed in the autouse fixture (JWT revocation no longer fails closed without Redis). Module-load attempt was too early (env unset) → moved into fixture.
+- Validated full candidate in isolated worktree @ 367c3c1 + working-tree source/harness: **849 passed / 35 skipped / 0 failed** (715.69s); collection 884; alembic 001→010 clean.
+- Created corrective commit `93c9b74` on local `main` (99 files: 52 modified source + 7 modified tests + 38 untracked tests + `gateway_db.py` + `v4/conftest.py`). Excludes markdown/scratch. NOT pushed; PR #2 untouched.
+- Remaining (owner-gated): push `93c9b74` to `release/orquanta-2.0-rc1` (or merge PR), re-run CI → green; then live integration/staging.
+
 ## Cycle 2026-12-05 (cont.) — Release Gate 2 (CI + staging)
 
 - Published `release/orquanta-2.0-rc1` (367c3c1) → origin; opened PR #2 (https://github.com/MadhanrajG/orquanta/pull/2). NOT merged.
