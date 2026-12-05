@@ -158,6 +158,7 @@ def test_rag_persistence_scoped_delete_on_postgresql(pg_modules):
 def test_workspace_tables_from_migration_work_on_postgresql(pg_modules):
     from v4.database import workspace_persistence as wp
 
+    url = pg_modules
     org = _org(url)
     user = _user(url, org)
     p = wp.create_project(organization_id=org, user_id=user, name="P")
