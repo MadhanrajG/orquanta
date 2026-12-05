@@ -78,3 +78,26 @@ desktop.ini
 admin_password.local.txt
 *.local.txt
 C:\Users\91979\AppData\Local\Temp\kilo\rotate_admin.py
+
+# Transient test/QA output artifacts (not source)
+test_output*.txt
+test_results*.txt
+full_test.txt
+final_test.txt
+migration_test*.txt
+gate_*.txt
+launch_gate_output.txt
+emoji_audit*.txt
+fe_emoji.txt
+fe_nonascii.txt
+server.err
+coverage-local.xml
+test-results-*.xml
+
+# One-off local patch/fix scripts (sandbox scratch, not product source)
+/patch_*.py
+/fix_main*.py
+/fix_route_order.py
+/fix_test_job_lifecycle*.py
+/fix_encoding*.py
+/fix_admin_password.py
