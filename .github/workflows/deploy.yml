@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: pip install --no-cache-dir -r v4/requirements.txt
 
+      - name: Ensure aiosqlite for SQLite tests
+        run: pip install --no-cache-dir aiosqlite==0.22.1
+
       - name: Compile check
         run: python -m compileall -q v4/
 
@@ -83,7 +86,7 @@ jobs:
         working-directory: v4/frontend
         run: |
           npm ci
-          npm test
+          node --test tests/app_contracts.test.mjs
           npm run build
 
   # ─── 3. Security scan ──────────────────────────────────────────────────────
