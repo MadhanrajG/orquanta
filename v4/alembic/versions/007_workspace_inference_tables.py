@@ -299,8 +299,8 @@ def upgrade() -> None:
         op.create_table(
             "virtual_api_keys",
             sa.Column("key_hash", sa.Text(), primary_key=True),
-            sa.Column("user_id", sa.UUID(as_uuid=False), nullable=False, server_default=""),
-            sa.Column("org_id", sa.UUID(as_uuid=False), nullable=False, server_default=""),
+            sa.Column("user_id", sa.UUID(as_uuid=False), nullable=True),
+            sa.Column("org_id", sa.UUID(as_uuid=False), nullable=True),
             sa.Column("models", sa.Text(), nullable=False, server_default='["*"]'),
             sa.Column("budget_usd", sa.Numeric(precision=12, scale=4), nullable=False, server_default="0"),
             sa.Column("spent_usd", sa.Numeric(precision=12, scale=4), nullable=False, server_default="0"),
