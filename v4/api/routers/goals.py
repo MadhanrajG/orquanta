@@ -51,6 +51,7 @@ async def submit_goal(
             raw_text=request.raw_text,
             user_id=user["sub"],
             budget_usd=getattr(request, "budget_usd", None),
+            organization_id=user.get("org_id"),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))

@@ -37,10 +37,11 @@ MAX_REACT_ITERATIONS = int(os.getenv("ORCHESTRATOR_MAX_ITERATIONS", "10"))
 class GoalExecution:
     """Tracks the state of a single goal execution."""
 
-    def __init__(self, goal_id: str, raw_text: str, user_id: str) -> None:
+    def __init__(self, goal_id: str, raw_text: str, user_id: str, organization_id: str | None = None) -> None:
         self.goal_id = goal_id
         self.raw_text = raw_text
         self.user_id = user_id
+        self.organization_id = organization_id
         self.status = "decomposing"
         self.plan: dict[str, Any] = {}
         self.tasks: list[dict[str, Any]] = []
@@ -100,6 +101,7 @@ class GoalExecution:
             "goal_id": self.goal_id,
             "raw_text": self.raw_text,
             "user_id": self.user_id,
+            "organization_id": self.organization_id,
             "status": self.status,
             "plan": self.plan,
             "tasks": self.tasks,
@@ -348,14 +350,14 @@ class MasterOrchestrator:
     # Public API
     # ------------------------------------------------------------------
 
-    async def submit_goal(self, raw_text: str, user_id: str, budget_usd: float | None = None) -> str:
+    async def submit_goal(self, raw_text: str, user_id: str, budget_usd: float | None = None, organization_id: str | None = None) -> str:
         """Submit a natural-language goal for autonomous execution."""
         ok, reason = self.validate_goal(raw_text)
         if not ok:
             raise RuntimeError(reason)
 
         goal_id = str(uuid4())
-        execution = GoalExecution(goal_id=goal_id, raw_text=raw_text, user_id=user_id)
+        execution = GoalExecution(goal_id=goal_id, raw_text=raw_text, user_id=user_id, organization_id=organization_id)
         execution.budget_usd = budget_usd
         execution.plan = {"budget_usd": budget_usd} if budget_usd is not None else {}
         self._goals[goal_id] = execution
@@ -375,6 +377,7 @@ class MasterOrchestrator:
             ex.goal_id = g["goal_id"]
             ex.raw_text = g.get("raw_text", "")
             ex.user_id = g.get("user_id", "")
+            ex.organization_id = g.get("organization_id")
             ex.plan = g.get("plan", {})
             ex.tasks = g.get("tasks", [])
             ex.completed_tasks = g.get("completed_tasks", [])
