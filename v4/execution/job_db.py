@@ -405,14 +405,14 @@ def insert_outbox_event(
         now = datetime.now(timezone.utc).isoformat()
         if USE_PG:
             cur.execute(
-                """INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, created_at)
-                   VALUES (%s, %s, %s, %s::jsonb, %s)""",
+                """INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, created_at, published)
+                   VALUES (%s, %s, %s, %s::jsonb, %s, FALSE)""",
                 (aggregate_type, aggregate_id, event_type, payload_json, now),
             )
         else:
             cur.execute(
-                """INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, created_at)
-                   VALUES (?, ?, ?, ?, ?)""",
+                """INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, created_at, published)
+                   VALUES (?, ?, ?, ?, ?, 0)""",
                 (aggregate_type, aggregate_id, event_type, payload_json, now),
             )
         conn.commit()
