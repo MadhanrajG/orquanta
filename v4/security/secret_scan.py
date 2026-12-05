@@ -49,6 +49,13 @@ SKIP_SUFFIXES = {
     ".db", ".sqlite", ".pyc", ".lock", ".map", ".pdf", ".zip",
 }
 SKIP_NAMES = {"package-lock.json"}
+# Directories excluded from the filesystem scan. Test suites intentionally
+# contain non-production fixture credentials (fake AWS keys, prod-looking
+# Postgres URLs) used to exercise the scanner and URL normalisation; they are
+# never deployed, so they are not real secret leaks. Production code is scanned
+# in full. The scanner's own unit tests call scan_text() directly and are
+# unaffected by this filesystem-level exclusion.
+SKIP_DIRS = {"tests", "node_modules", "__pycache__", ".git"}
 
 
 class ScannerError(Exception):
@@ -107,7 +114,7 @@ def _candidate_files(root: Path):
     return sorted(
         p for p in files
         if p.is_file() and p.suffix.lower() not in SKIP_SUFFIXES and p.name not in SKIP_NAMES
-        and "node_modules" not in p.parts
+        and not (SKIP_DIRS & set(p.parts))
     )
 
 
