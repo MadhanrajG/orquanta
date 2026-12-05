@@ -2,7 +2,7 @@ import { useState, useEffect } from'react'
 import { motion } from 'framer-motion'
 import { Zap, Download, ExternalLink, CheckCircle, Clock, Cpu, DollarSign, AlertTriangle } from'lucide-react'
 
-const API =''
+import { API } from '../api.js'
 
 const TEMPLATES = [
  { label:'Fine-tune LLaMA 3 8B', goal:'Fine-tune LLaMA 3 8B on my customer support dataset using LoRA, keep cost under $0' },
@@ -48,10 +48,12 @@ export default function FreeTierPage() {
  }
  setLoading(true); setError(''); setResult(null)
  try {
- const token = localStorage.getItem('orquanta_token') ||''
+ const token = localStorage.getItem('orquanta_token') || ''
+ const headers = { 'Content-Type': 'application/json' }
+ if (token) headers.Authorization = `Bearer ${token}`
  const res = await fetch(`${API}/api/v1/free/notebook`, {
  method:'POST',
- headers: {'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+ headers,
  body: JSON.stringify({ goal: goal.trim() }),
  })
  if (!res.ok) {
@@ -66,9 +68,29 @@ export default function FreeTierPage() {
  }
  }
 
- const downloadNotebook = (jobId) => {
- const token = localStorage.getItem('orquanta_token') ||''
- window.open(`${API}/api/v1/free/notebook/download/${jobId}`,'_blank')
+ const downloadNotebook = async (jobId, filename) => {
+ const token = localStorage.getItem('orquanta_token') || ''
+ if (!token) {
+ window.open(`${API}/api/v1/free/notebook/download/${jobId}`, '_blank')
+ return
+ }
+ try {
+ const res = await fetch(`${API}/api/v1/free/notebook/download/${jobId}`, {
+ headers: { Authorization: `Bearer ${token}` },
+ })
+ if (!res.ok) throw new Error('Download failed')
+ const blob = await res.blob()
+ const url = URL.createObjectURL(blob)
+ const a = document.createElement('a')
+ a.href = url
+ a.download = filename || `orquanta-${jobId}.ipynb`
+ document.body.appendChild(a)
+ a.click()
+ a.remove()
+ URL.revokeObjectURL(url)
+ } catch (e) {
+ setError(e.message || 'Download failed')
+ }
  }
 
  return (
@@ -212,7 +234,7 @@ export default function FreeTierPage() {
  </div>
 
  <div style={{ display:'flex', gap: 10, flexWrap:'wrap', marginBottom: 20 }}>
- <button onClick={() => downloadNotebook(result.job_id)}
+ <button onClick={() => downloadNotebook(result.job_id, result.filename)}
  style={{
  display:'flex', alignItems:'center', gap: 8, padding:'10px 20px',
  background:'linear-gradient(135deg,#7C6BF0,#9B8BF4)', color:'#fff',

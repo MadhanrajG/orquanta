@@ -1,0 +1,118 @@
+/**
+ * OrQuanta — Dark UI primitives (Oq* components)
+ * Reusable, theme-scoped to .oq-app (see theme.css). No emojis.
+ * These are additive; legacy pages are untouched.
+ */
+import { motion } from 'framer-motion'
+import { Loader2 } from 'lucide-react'
+
+export function Card({ className = '', hover = false, children, ...rest }) {
+  return <div className={`oq-card ${hover ? 'oq-card-hover' : ''} ${className}`} {...rest}>{children}</div>
+}
+
+export function Button({
+  variant = 'secondary', size, block = false, loading = false,
+  icon: Icon, children, className = '', disabled, ...rest
+}) {
+  const cls = [
+    'oq-btn',
+    `oq-btn-${variant}`,
+    size === 'sm' ? 'oq-btn-sm' : size === 'lg' ? 'oq-btn-lg' : '',
+    block ? 'oq-btn-block' : '',
+    className,
+  ].filter(Boolean).join(' ')
+  return (
+    <button className={cls} disabled={disabled || loading} {...rest}>
+      {loading ? <Loader2 size={16} className="oq-spin" style={{ animation: 'spin .8s linear infinite' }} /> : Icon ? <Icon size={16} /> : null}
+      {children}
+    </button>
+  )
+}
+
+export function Badge({ tone = 'default', children, className = '' }) {
+  const map = { accent: 'oq-badge-accent', success: 'oq-badge-success', warning: 'oq-badge-warning', danger: 'oq-badge-danger' }
+  return <span className={`oq-badge ${map[tone] || ''} ${className}`}>{children}</span>
+}
+
+export function Stat({ label, value, sub, icon: Icon, accent }) {
+  return (
+    <Card className="oq-stat">
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+        <div>
+          <div className="oq-stat-label">{label}</div>
+          <div className="oq-stat-value" style={accent ? { color: accent } : undefined}>{value}</div>
+          {sub && <div className="oq-stat-sub">{sub}</div>}
+        </div>
+        {Icon && (
+          <div style={{ color: 'var(--oq-text-3)', background: 'var(--oq-surface-2)', borderRadius: 8, padding: 8 }}>
+            <Icon size={18} />
+          </div>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+export function PageHeader({ eyebrow, title, sub, actions }) {
+  return (
+    <div className="oq-page-header" style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+      <div>
+        {eyebrow && <div className="oq-eyebrow" style={{ marginBottom: 6 }}>{eyebrow}</div>}
+        <h1 className="oq-page-title">{title}</h1>
+        {sub && <div className="oq-page-sub">{sub}</div>}
+      </div>
+      {actions && <div style={{ display: 'flex', gap: 10 }}>{actions}</div>}
+    </div>
+  )
+}
+
+export function Skeleton({ height = 16, width = '100%', radius = 8, style }) {
+  return <div className="oq-skeleton" style={{ height, width, borderRadius: radius, ...style }} />
+}
+
+export function EmptyState({ icon: Icon, title, message, action }) {
+  return (
+    <div className="oq-empty">
+      {Icon && <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14, color: 'var(--oq-text-3)' }}><Icon size={34} strokeWidth={1.5} /></div>}
+      <div className="oq-empty-title">{title}</div>
+      {message && <div style={{ maxWidth: 420, margin: '0 auto', lineHeight: 1.6, fontSize: '0.875rem' }}>{message}</div>}
+      {action && <div style={{ marginTop: 18 }}>{action}</div>}
+    </div>
+  )
+}
+
+export function ErrorState({ message = 'Something went wrong loading this view.', onRetry }) {
+  return (
+    <div className="oq-empty">
+      <div className="oq-empty-title">Unable to load</div>
+      <div style={{ maxWidth: 420, margin: '0 auto', lineHeight: 1.6, fontSize: '0.875rem' }}>{message}</div>
+      {onRetry && <div style={{ marginTop: 18 }}><Button onClick={onRetry} size="sm">Try again</Button></div>}
+    </div>
+  )
+}
+
+export function Spinner({ size = 18 }) {
+  return <Loader2 size={size} style={{ animation: 'spin .8s linear infinite', color: 'var(--oq-accent)' }} />
+}
+
+export function FadeIn({ children, delay = 0, ...rest }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: [0.23, 1, 0.32, 1], delay }}
+      {...rest}
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+export function Progress({ value = 0, tone = 'accent', height = 6 }) {
+  const color = tone === 'success' ? 'var(--oq-success)' : tone === 'warning' ? 'var(--oq-warning)' : 'var(--oq-accent)'
+  return (
+    <div style={{ height, background: 'var(--oq-surface-2)', borderRadius: 999, overflow: 'hidden' }}>
+      <div style={{ height: '100%', width: `${Math.max(0, Math.min(100, value))}%`, background: color, borderRadius: 999, transition: 'width .5s ease' }} />
+    </div>
+  )
+}

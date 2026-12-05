@@ -1,0 +1,321 @@
+/* =============================================================================
+   OrQuanta — Open AI Infrastructure, Security & Governance Platform
+   Dark Design System (incremental, additive)
+   -----------------------------------------------------------------------------
+   Scoped tokens use the --oq-* namespace so they NEVER collide with the legacy
+   light-theme variables (--text-primary, --surface-*, etc.) still used by the
+   28 existing page modules. This lets the new dark chrome + new pages ship
+   without breaking legacy pages.
+
+   Visual direction: premium enterprise dark, restrained lavender accent.
+   No emojis. No decorative clutter.
+   ============================================================================= */
+
+:root {
+  /* Core surfaces (dark) */
+  --oq-bg: #0A0B0F;            /* app canvas */
+  --oq-bg-elev: #0F1117;       /* raised panels */
+  --oq-surface: #14161D;       /* cards */
+  --oq-surface-2: #191C24;     /* nested / hover */
+  --oq-border: #23262F;        /* hairline borders */
+  --oq-border-strong: #2E323D;
+
+  /* Text */
+  --oq-text: #ECEEF3;          /* primary */
+  --oq-text-2: #A7ADBA;        /* secondary */
+  --oq-text-3: #6C7280;        /* muted */
+  --oq-text-inverse: #0A0B0F;
+
+  /* Accent — restrained lavender */
+  --oq-accent: #8B7CF6;
+  --oq-accent-hover: #9D90F8;
+  --oq-accent-pressed: #7A6BE8;
+  --oq-accent-soft: rgba(139, 124, 246, 0.12);
+  --oq-accent-ring: rgba(139, 124, 246, 0.40);
+
+  /* Semantic */
+  --oq-success: #34D399;
+  --oq-success-soft: rgba(52, 211, 153, 0.12);
+  --oq-warning: #FBBF24;
+  --oq-warning-soft: rgba(251, 191, 36, 0.12);
+  --oq-danger: #F87171;
+  --oq-danger-soft: rgba(248, 113, 113, 0.12);
+  --oq-info: #60A5FA;
+  --oq-info-soft: rgba(96, 165, 250, 0.12);
+
+  /* Geometry */
+  --oq-r-sm: 8px;
+  --oq-r: 12px;
+  --oq-r-lg: 16px;
+  --oq-r-xl: 20px;
+
+  /* Elevation */
+  --oq-shadow-sm: 0 1px 2px rgba(0,0,0,0.40);
+  --oq-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  --oq-shadow-lg: 0 20px 48px rgba(0,0,0,0.55);
+
+  /* Shell metrics */
+  --oq-sidebar-w: 248px;
+  --oq-topbar-h: 60px;
+}
+
+/* ---- Base scope ---------------------------------------------------------- */
+.oq-app {
+  background: var(--oq-bg);
+  color: var(--oq-text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
+}
+.oq-app ::selection { background: var(--oq-accent-soft); color: var(--oq-text); }
+
+.oq-app ::-webkit-scrollbar { width: 10px; height: 10px; }
+.oq-app ::-webkit-scrollbar-track { background: transparent; }
+.oq-app ::-webkit-scrollbar-thumb {
+  background: #2A2E38; border-radius: 6px; border: 2px solid var(--oq-bg);
+}
+.oq-app ::-webkit-scrollbar-thumb:hover { background: #353A46; }
+
+.oq-app :focus-visible {
+  outline: 2px solid var(--oq-accent-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* ---- Typography helpers -------------------------------------------------- */
+.oq-display { font-family: 'Space Grotesk', 'Inter', sans-serif; letter-spacing: -0.02em; }
+.oq-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.oq-eyebrow {
+  font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--oq-text-3);
+}
+
+/* ---- Surfaces ------------------------------------------------------------ */
+.oq-card {
+  background: var(--oq-surface);
+  border: 1px solid var(--oq-border);
+  border-radius: var(--oq-r);
+  box-shadow: var(--oq-shadow-sm);
+}
+.oq-card-hover { transition: border-color .18s ease, transform .18s ease, background .18s ease; }
+.oq-card-hover:hover { border-color: var(--oq-border-strong); background: var(--oq-surface-2); }
+
+.oq-panel {
+  background: var(--oq-bg-elev);
+  border: 1px solid var(--oq-border);
+  border-radius: var(--oq-r-lg);
+}
+
+.oq-divider { height: 1px; background: var(--oq-border); border: 0; }
+
+/* ---- Buttons ------------------------------------------------------------- */
+.oq-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 0.875rem; font-weight: 600; line-height: 1;
+  padding: 0 16px; height: 40px; border-radius: var(--oq-r-sm);
+  border: 1px solid transparent; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .05s ease;
+  white-space: nowrap; text-decoration: none; user-select: none;
+}
+.oq-btn:active { transform: translateY(1px); }
+.oq-btn:disabled { opacity: .5; cursor: not-allowed; }
+.oq-btn-primary { background: var(--oq-accent); color: #0A0B0F; }
+.oq-btn-primary:hover { background: var(--oq-accent-hover); }
+.oq-btn-secondary {
+  background: var(--oq-surface-2); color: var(--oq-text);
+  border-color: var(--oq-border-strong);
+}
+.oq-btn-secondary:hover { background: #20242D; border-color: #3A3F4B; }
+.oq-btn-ghost { background: transparent; color: var(--oq-text-2); }
+.oq-btn-ghost:hover { background: var(--oq-surface-2); color: var(--oq-text); }
+.oq-btn-danger { background: var(--oq-danger-soft); color: var(--oq-danger); border-color: rgba(248,113,113,0.30); }
+.oq-btn-danger:hover { background: rgba(248,113,113,0.18); }
+.oq-btn-sm { height: 32px; padding: 0 12px; font-size: 0.8125rem; }
+.oq-btn-lg { height: 48px; padding: 0 22px; font-size: 0.9375rem; }
+.oq-btn-block { width: 100%; }
+
+/* ---- Badges / chips ------------------------------------------------------ */
+.oq-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 8px; border-radius: 6px;
+  font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em;
+  background: var(--oq-surface-2); color: var(--oq-text-2);
+  border: 1px solid var(--oq-border);
+}
+.oq-badge-accent { background: var(--oq-accent-soft); color: var(--oq-accent); border-color: rgba(139,124,246,0.28); }
+.oq-badge-success { background: var(--oq-success-soft); color: var(--oq-success); border-color: rgba(52,211,153,0.28); }
+.oq-badge-warning { background: var(--oq-warning-soft); color: var(--oq-warning); border-color: rgba(251,191,36,0.28); }
+.oq-badge-danger { background: var(--oq-danger-soft); color: var(--oq-danger); border-color: rgba(248,113,113,0.28); }
+
+.oq-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.oq-dot-live { background: var(--oq-success); box-shadow: 0 0 0 0 rgba(52,211,153,0.6); animation: oqPulse 2s infinite; }
+
+/* ---- Stat tile ----------------------------------------------------------- */
+.oq-stat { padding: 18px; }
+.oq-stat-label { font-size: 0.75rem; color: var(--oq-text-3); font-weight: 500; }
+.oq-stat-value { font-family: 'Space Grotesk', sans-serif; font-size: 1.75rem; font-weight: 700; color: var(--oq-text); line-height: 1.1; margin-top: 6px; }
+.oq-stat-sub { font-size: 0.75rem; color: var(--oq-text-3); margin-top: 6px; }
+
+/* ---- Inputs -------------------------------------------------------------- */
+.oq-input {
+  width: 100%; height: 42px; padding: 0 13px;
+  background: var(--oq-bg-elev); color: var(--oq-text);
+  border: 1px solid var(--oq-border-strong); border-radius: var(--oq-r-sm);
+  font-size: 0.9rem; transition: border-color .15s ease, box-shadow .15s ease;
+}
+.oq-input::placeholder { color: var(--oq-text-3); }
+.oq-input:hover { border-color: #3A3F4B; }
+.oq-input:focus { outline: none; border-color: var(--oq-accent); box-shadow: 0 0 0 3px var(--oq-accent-soft); }
+.oq-label { display: block; font-size: 0.8125rem; font-weight: 500; color: var(--oq-text-2); margin-bottom: 7px; }
+
+/* ---- Skeleton / empty / error ------------------------------------------- */
+.oq-skeleton {
+  background: linear-gradient(90deg, var(--oq-surface-2) 25%, #20242D 37%, var(--oq-surface-2) 63%);
+  background-size: 400% 100%; border-radius: 8px; animation: oqShimmer 1.4s ease infinite;
+}
+.oq-empty { text-align: center; padding: 56px 24px; color: var(--oq-text-3); }
+.oq-empty-title { color: var(--oq-text); font-weight: 600; font-size: 1rem; margin-bottom: 6px; }
+
+/* ---- Tables -------------------------------------------------------------- */
+.oq-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.oq-table th {
+  text-align: left; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--oq-text-3);
+  padding: 10px 14px; border-bottom: 1px solid var(--oq-border);
+}
+.oq-table td { padding: 13px 14px; border-bottom: 1px solid var(--oq-border); color: var(--oq-text-2); }
+.oq-table tbody tr:hover { background: var(--oq-surface-2); }
+.oq-table tbody tr:last-child td { border-bottom: 0; }
+
+/* ---- Sidebar / Topbar shell --------------------------------------------- */
+.oq-sidebar {
+  width: var(--oq-sidebar-w);
+  background: var(--oq-bg-elev);
+  border-right: 1px solid var(--oq-border);
+  display: flex; flex-direction: column;
+  position: fixed; inset: 0 auto 0 0; z-index: 50;
+}
+.oq-sidebar-brand {
+  display: flex; align-items: center; gap: 10px;
+  height: var(--oq-topbar-h); padding: 0 18px;
+  border-bottom: 1px solid var(--oq-border);
+}
+.oq-sidebar-brand .oq-logo {
+  width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
+  background: linear-gradient(150deg, var(--oq-accent), #6C5CE7);
+  display: flex; align-items: center; justify-content: center;
+}
+.oq-nav { flex: 1; overflow-y: auto; padding: 10px 10px; }
+.oq-nav-group-label {
+  font-size: 0.625rem; font-weight: 600; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--oq-text-3);
+  padding: 14px 12px 6px;
+}
+.oq-nav-link {
+  display: flex; align-items: center; gap: 11px;
+  height: 38px; padding: 0 12px; margin-bottom: 2px;
+  border-radius: var(--oq-r-sm); color: var(--oq-text-2);
+  font-size: 0.875rem; font-weight: 500; text-decoration: none;
+  transition: background .14s ease, color .14s ease;
+}
+.oq-nav-link:hover { background: var(--oq-surface-2); color: var(--oq-text); }
+.oq-nav-link.active { background: var(--oq-accent-soft); color: var(--oq-text); }
+.oq-nav-link.active .oq-nav-icon { color: var(--oq-accent); }
+.oq-nav-icon { color: var(--oq-text-3); flex-shrink: 0; display: inline-flex; }
+.oq-nav-link .oq-nav-badge { margin-left: auto; }
+
+.oq-topbar {
+  position: sticky; top: 0; z-index: 40;
+  height: var(--oq-topbar-h);
+  display: flex; align-items: center; gap: 14px;
+  padding: 0 24px;
+  background: rgba(10,11,15,0.72);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--oq-border);
+}
+.oq-topbar-title { font-size: 0.9375rem; font-weight: 600; color: var(--oq-text); }
+
+/* ---- Auth (login) full-dark --------------------------------------------- */
+.oq-auth {
+  min-height: 100vh; display: grid; place-items: center;
+  background:
+    radial-gradient(1100px 520px at 50% -12%, rgba(139,124,246,0.10), transparent 62%),
+    var(--oq-bg);
+  color: var(--oq-text); padding: 24px;
+}
+.oq-auth-card {
+  width: 100%; max-width: 420px;
+  background: var(--oq-surface);
+  border: 1px solid var(--oq-border);
+  border-radius: var(--oq-r-lg);
+  box-shadow: var(--oq-shadow-lg);
+  padding: 32px;
+}
+
+/* ---- Page header --------------------------------------------------------- */
+.oq-page-header { margin-bottom: 24px; }
+.oq-page-title { font-family: 'Space Grotesk', sans-serif; font-size: 1.5rem; font-weight: 700; color: var(--oq-text); letter-spacing: -0.02em; }
+.oq-page-sub { color: var(--oq-text-2); font-size: 0.9rem; margin-top: 4px; }
+
+/* ---- Motion -------------------------------------------------------------- */
+@keyframes oqPulse {
+  0% { box-shadow: 0 0 0 0 rgba(52,211,153,0.5); }
+  70% { box-shadow: 0 0 0 7px rgba(52,211,153,0); }
+  100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); }
+}
+@keyframes oqShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: 0 0; }
+}
+@keyframes oqFadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.oq-fade-up { animation: oqFadeUp .35s cubic-bezier(.23,1,.32,1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .oq-fade-up, .oq-skeleton, .oq-dot-live { animation: none !important; }
+}
+
+/* ---- Responsive ---------------------------------------------------------- */
+@media (max-width: 900px) {
+  .oq-sidebar { transform: translateX(-100%); transition: transform .22s ease; }
+  .oq-sidebar.oq-open { transform: translateX(0); box-shadow: var(--oq-shadow-lg); }
+}
+
+/* ---- App shell layout (responsive; replaces fixed margin-left) ----------- */
+.oq-app { min-height: 100vh; }
+.oq-shell-main {
+  margin-left: var(--oq-sidebar-w);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  transition: margin-left .22s ease;
+}
+.oq-main { flex: 1; min-width: 0; }
+.oq-main-dark { padding: 28px; background: var(--oq-bg); }
+.oq-main-light { padding: 28px; background: #F8FAFC; min-height: calc(100vh - var(--oq-topbar-h)); }
+
+/* Scrim behind the mobile drawer */
+.oq-scrim {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+  z-index: 49; animation: oqFadeUp .2s ease both;
+}
+
+/* Hamburger: hidden on desktop, shown on mobile */
+.oq-hamburger { display: none; }
+
+@media (max-width: 900px) {
+  .oq-shell-main { margin-left: 0; }
+  .oq-hamburger { display: inline-flex; }
+  .oq-main-dark, .oq-main-light { padding: 16px; }
+  /* Tables must scroll inside their own container, never widen the page */
+  .oq-main-light table,
+  .oq-main-dark table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; }
+  /* Any wide canvas from legacy pages is contained */
+  .oq-main-light, .oq-main-dark { overflow-x: hidden; }
+}
+
+/* Global safety: never let a stray wide element scroll the whole document */
+.oq-app { overflow-x: hidden; }

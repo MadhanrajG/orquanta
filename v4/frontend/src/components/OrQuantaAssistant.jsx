@@ -1,29 +1,9 @@
-﻿import { useState, useEffect, useRef, useCallback } from'react'
+import { useState, useEffect, useRef, useCallback } from'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { MessageSquare, X, Minimize2, Send, Loader, Sparkles, Brain } from'lucide-react'
 import { useAuth } from'../App.jsx'
 
 const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
-
-/* """ Smart context-aware responses """""""""""""""""""""""""""""""""""" */
-const DEMO_RESPONSES = {
- utilization:'Your GPU utilization is averaging 81% across active instances on Lambda Labs. The A100 cluster is particularly efficient at 88%. I recommend checking the idle instances in us-east-1 - two appear underutilized.',
- cost:'Your projected spend this month is **$1,240** based on current usage patterns, down 23% from last month. OrQuanta has saved you **$1,247** vs AWS on-demand pricing so far. The biggest saving: migrating 3 jobs from AWS ($4.10/hr) to Lambda Labs ($1.99/hr).',
- spot:'**Yes, switching to spot now makes sense.** Current spot interruption risk is 8% - well within acceptable range. Switching would save approximately $47/hour on your current workload mix. Want me to migrate the 3 eligible jobs now?',
- gpu:'For fine-tuning Llama 70B, you need at least 80GB VRAM per node. I recommend:\n\n- **8x A100 80GB** on Lambda Labs ($14.32/hr) - fastest\n- **8x A100** on CoreWeave ($13.80/hr) - cheapest\n- Estimated time: 8-12 hours | Cost: $114-$170\n\nShall I submit this job?',
- failed:'Last week you had **2 failed jobs**: `orq-7a2f` failed with OOM (batch size 32 too large for A10 VRAM), and `orq-9c1e` hit spot interruption. Both were automatically retried - `orq-7a2f` succeeded with batch_size=16, `orq-9c1e` completed on requeue.',
- default:'I can help you with job status, GPU costs, agent decisions, and infrastructure recommendations. Try asking "What\'s my projected spend this month?" or "Should I switch to spot instances right now?"',
-}
-
-function getResponse(msg) {
- const m = msg.toLowerCase()
- if (m.includes('utiliz') || m.includes('gpu util')) return DEMO_RESPONSES.utilization
- if (m.includes('cost') || m.includes('spend') || m.includes('budget') || m.includes('month')) return DEMO_RESPONSES.cost
- if (m.includes('spot')) return DEMO_RESPONSES.spot
- if (m.includes('70b') || m.includes('which gpu') || m.includes('gpu should')) return DEMO_RESPONSES.gpu
- if (m.includes('fail') || m.includes('last week') || m.includes('error')) return DEMO_RESPONSES.failed
- return DEMO_RESPONSES.default
-}
 
 /* """ Message """"""""""""""""""""""""""""""""""""""""""""""""""""""""""" */
 function Message({ role, content, streaming }) {
@@ -110,23 +90,26 @@ export default function OrQuantaAssistant() {
  // Add streaming placeholder
  setMessages(prev => [...prev, { role:'assistant', content:'', streaming: true }])
 
- // Try real API, fall back to demo
  let reply =''
+ if (!token) {
+ reply = 'Please sign in first so I can read your real cluster jobs, goals, and billing telemetry.'
+ } else {
  try {
- const res = await fetch(`${API}/assistant/chat`, {
+ const res = await fetch(`${API}/api/v1/assistant/chat`, {
  method:'POST',
  headers: {'Content-Type':'application/json', Authorization: `Bearer ${token}` },
  body: JSON.stringify({ message: msg }),
- signal: AbortSignal.timeout(8000),
+ signal: AbortSignal.timeout(10000),
  })
+ const data = await res.json().catch(() => ({}))
  if (res.ok) {
- const data = await res.json()
- reply = data.reply || data.message || getResponse(msg)
+ reply = data.reply || data.message || 'No response body returned from assistant service.'
  } else {
- reply = getResponse(msg)
+ reply = `Unable to query live platform assistant (${res.status}): ${data.detail || 'request failed'}.`
  }
  } catch {
- reply = getResponse(msg)
+ reply = 'Cannot reach the OrQuanta assistant API right now. Please check backend connectivity.'
+ }
  }
 
  // Simulate streaming word by word

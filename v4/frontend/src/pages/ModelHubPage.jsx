@@ -38,20 +38,6 @@ const STATUS_COLOUR = {
   insufficient_information:   '#94A3B8',
 }
 
-// ─── Fallback static data shown while API loads ───────────────────────────
-const STATIC_FALLBACK = [
-  { model_id: 'meta-llama/Llama-3.1-70B-Instruct', name: 'LLaMA 3.1 70B', publisher: 'Meta AI',
-    model_family: 'llm', param_count: '70B', licence: 'llama3', commercial_ok: true,
-    vram_fp16_gb: 140, gpu_min: '2×A100 80GB', tags: ['Production', '128K Context'],
-    hf_downloads: 0, trending: true, supported_engines: ['vllm', 'sglang'] },
-  { model_id: 'microsoft/phi-4', name: 'Phi-4', publisher: 'Microsoft Research',
-    model_family: 'llm', param_count: '14B', licence: 'mit', commercial_ok: true,
-    vram_fp16_gb: 28, gpu_min: '1×A10 24GB', tags: ['MIT License', 'Reasoning'],
-    hf_downloads: 0, trending: true, supported_engines: ['vllm'] },
-]
-
-// ─── Hooks ────────────────────────────────────────────────────────────────
-
 function useModels(token) {
   const [models, setModels] = useState([])
   const [loading, setLoading] = useState(true)
@@ -59,16 +45,22 @@ function useModels(token) {
   const [isLive, setIsLive] = useState(false)
 
   useEffect(() => {
-    if (!token) { setModels(STATIC_FALLBACK); setLoading(false); return }
+    if (!token) {
+      setModels([])
+      setIsLive(false)
+      setError('Sign in required to load verified Model Hub catalog.')
+      setLoading(false)
+      return
+    }
     fetch(`${API}/api/v1/models`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() })
       .then(data => {
         const list = data.models || []
-        setModels(list.length ? list : STATIC_FALLBACK)
-        setIsLive(list.length > 0)
+        setModels(list)
+        setIsLive(true)
         setError(null)
       })
-      .catch(e => { setModels(STATIC_FALLBACK); setError(e.message) })
+      .catch(e => { setModels([]); setIsLive(false); setError(e.message || 'Failed to load models') })
       .finally(() => setLoading(false))
   }, [token])
 
@@ -449,6 +441,205 @@ function HFSearchPanel({ token, onImport }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────
 
+function ErgoConfigPanel({ token, onNavigate }) {
+  const [status, setStatus] = useState(null)
+  const [probing, setProbing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [mode, setMode] = useState('bedrock')
+  const [region, setRegion] = useState('us-east-1')
+  const [profile, setProfile] = useState('global.amazon.ergo-1.0')
+  const [selfHostedUrl, setSelfHostedUrl] = useState('')
+  const [selfHostedEngine, setSelfHostedEngine] = useState('vllm')
+  const [feedback, setFeedback] = useState(null)
+
+  const loadStatus = useCallback(async (probe = false) => {
+    if (!token) return
+    if (probe) setProbing(true)
+    try {
+      const r = await fetch(`${API}/api/v1/models/ergo/status?probe=${probe ? 'true' : 'false'}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (r.ok) {
+        const data = await r.json()
+        setStatus(data)
+        const prefs = data.active_preferences || {}
+        if (prefs.deployment_mode) setMode(prefs.deployment_mode)
+        if (prefs.bedrock_region) setRegion(prefs.bedrock_region)
+        if (prefs.bedrock_profile_id) setProfile(prefs.bedrock_profile_id)
+        if (prefs.self_hosted_engine) setSelfHostedEngine(prefs.self_hosted_engine)
+      }
+    } catch { /* offline fallback */ }
+    finally { if (probe) setProbing(false) }
+  }, [token])
+
+  useEffect(() => { loadStatus(false) }, [loadStatus])
+
+  const saveConfig = async (e) => {
+    e.preventDefault()
+    if (!token) return
+    setSaving(true)
+    setFeedback(null)
+    try {
+      const r = await fetch(`${API}/api/v1/models/ergo/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          deployment_mode: mode,
+          bedrock_region: region,
+          bedrock_profile_id: profile,
+          self_hosted_endpoint: mode === 'self_hosted' && selfHostedUrl.trim() ? selfHostedUrl.trim() : null,
+          self_hosted_engine: selfHostedEngine,
+        }),
+      })
+      const body = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`)
+      setFeedback({ ok: true, text: `Saved Amazon Ergo configuration (${mode}).` })
+      await loadStatus(false)
+    } catch (err) {
+      setFeedback({ ok: false, text: err.message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const pricing = status?.model?.pricing
+  const bedrockReady = Boolean(status?.bedrock?.configured)
+  const selfHostedReady = Boolean(status?.self_hosted?.configured)
+
+  return (
+    <div style={{
+      background: 'linear-gradient(135deg, rgba(124,107,240,0.10), rgba(15,23,42,0.75))',
+      border: '1px solid rgba(124,107,240,0.28)',
+      borderRadius: 14, padding: 20, marginBottom: 22,
+    }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#9B8BF4' }}>
+              Featured Agentic Foundation Model
+            </span>
+            <span style={{ fontSize: 11, fontWeight: 600, color: '#10B981', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.28)', borderRadius: 20, padding: '1px 8px' }}>
+              1M Context · 128K Output · Tool Use
+            </span>
+          </div>
+          <h2 style={{ fontSize: 18, fontWeight: 800, color: '#F1F5F9', margin: '4px 0 2px' }}>Amazon Ergo 1.0 Integration</h2>
+          <p style={{ fontSize: 12, color: '#94A3B8', margin: 0 }}>
+            Text-only 1.1T MoE (55B active) model via Amazon Bedrock cross-region profiles or self-hosted vLLM/SGLang open weights.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button onClick={() => loadStatus(true)} disabled={probing}
+            style={{ fontSize: 12, fontWeight: 600, color: '#E2E8F0', background: 'rgba(255,255,255,0.06)',
+              border: '1px solid rgba(255,255,255,0.14)', borderRadius: 8, padding: '7px 12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <RefreshCw size={12} /> {probing ? 'Probing...' : 'Probe Health'}
+          </button>
+          <button onClick={() => onNavigate('/agents')}
+            style={{ fontSize: 12, fontWeight: 700, color: '#fff', background: 'linear-gradient(135deg,#7C6BF0,#5B50D6)',
+              border: 'none', borderRadius: 8, padding: '7px 14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Zap size={12} /> Open Agent Studio
+          </button>
+          <button onClick={() => onNavigate('/playground')}
+            style={{ fontSize: 12, fontWeight: 600, color: '#C4B5FD', background: 'rgba(124,107,240,0.12)',
+              border: '1px solid rgba(124,107,240,0.3)', borderRadius: 8, padding: '7px 12px', cursor: 'pointer' }}>
+            Inference Playground
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 14 }}>
+        <div style={{ background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 12 }}>
+          <div style={{ fontSize: 11, color: '#94A3B8' }}>Mode A · Amazon Bedrock</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: bedrockReady ? '#10B981' : '#F59E0B', marginTop: 2 }}>
+            {bedrockReady ? `Configured (${status?.bedrock?.credential_source})` : 'Credentials not configured'}
+          </div>
+          {status?.bedrock?.health && (
+            <div style={{ fontSize: 11, color: status.bedrock.health.healthy ? '#10B981' : '#F87171', marginTop: 4 }}>
+              Probe: {status.bedrock.health.healthy ? `Healthy (${status.bedrock.health.latency_ms}ms)` : status.bedrock.health.error}
+            </div>
+          )}
+        </div>
+        <div style={{ background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 12 }}>
+          <div style={{ fontSize: 11, color: '#94A3B8' }}>Mode B · Self-Hosted Open Weights</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: selfHostedReady ? '#10B981' : '#94A3B8', marginTop: 2 }}>
+            {selfHostedReady ? 'Endpoint configured' : 'Requires >=626 GB (MXFP4) cluster'}
+          </div>
+          {status?.self_hosted?.health && (
+            <div style={{ fontSize: 11, color: status.self_hosted.health.healthy ? '#10B981' : '#F87171', marginTop: 4 }}>
+              Probe: {status.self_hosted.health.healthy ? `Healthy (${status.self_hosted.health.latency_ms}ms)` : status.self_hosted.health.error}
+            </div>
+          )}
+        </div>
+        <div style={{ background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 12 }}>
+          <div style={{ fontSize: 11, color: '#94A3B8' }}>Bedrock Reference Pricing (USD / 1M)</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#E2E8F0', marginTop: 2 }}>
+            In ${pricing?.input_per_1m_tokens?.toFixed(2) ?? '1.00'} · Cached ${pricing?.cached_input_per_1m_tokens?.toFixed(2) ?? '0.03'} · Out ${pricing?.output_per_1m_tokens?.toFixed(2) ?? '3.00'}
+          </div>
+          <div style={{ fontSize: 10, color: '#64748B', marginTop: 4 }}>
+            Configurable reference table (verified {pricing?.verified_at || '2026-12-03'})
+          </div>
+        </div>
+      </div>
+
+      <form onSubmit={saveConfig} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'end' }}>
+        <label style={{ fontSize: 11, color: '#94A3B8', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          Deployment Mode
+          <select value={mode} onChange={e => setMode(e.target.value)}
+            style={{ background: '#0F172A', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 7, padding: '6px 10px', fontSize: 12 }}>
+            <option value="bedrock">Mode A · Amazon Bedrock</option>
+            <option value="self_hosted">Mode B · Self-Hosted vLLM/SGLang</option>
+          </select>
+        </label>
+        {mode === 'bedrock' ? (
+          <>
+            <label style={{ fontSize: 11, color: '#94A3B8', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              Bedrock Profile
+              <select value={profile} onChange={e => setProfile(e.target.value)}
+                style={{ background: '#0F172A', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 7, padding: '6px 10px', fontSize: 12 }}>
+                <option value="global.amazon.ergo-1.0">global.amazon.ergo-1.0</option>
+                <option value="us.amazon.ergo-1.0">us.amazon.ergo-1.0</option>
+              </select>
+            </label>
+            <label style={{ fontSize: 11, color: '#94A3B8', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              AWS Region
+              <input value={region} onChange={e => setRegion(e.target.value)} placeholder="us-east-1"
+                style={{ background: '#0F172A', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 7, padding: '6px 10px', fontSize: 12, width: 130 }} />
+            </label>
+          </>
+        ) : (
+          <>
+            <label style={{ fontSize: 11, color: '#94A3B8', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              Serving Engine
+              <select value={selfHostedEngine} onChange={e => setSelfHostedEngine(e.target.value)}
+                style={{ background: '#0F172A', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 7, padding: '6px 10px', fontSize: 12 }}>
+                <option value="vllm">vLLM (--tool-call-parser ergo)</option>
+                <option value="sglang">SGLang</option>
+              </select>
+            </label>
+            <label style={{ fontSize: 11, color: '#94A3B8', display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 220 }}>
+              OpenAI-Compatible Endpoint URL (SSRF-validated)
+              <input value={selfHostedUrl} onChange={e => setSelfHostedUrl(e.target.value)} placeholder="https://ergo.internal.example/v1"
+                style={{ background: '#0F172A', color: '#E2E8F0', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 7, padding: '6px 10px', fontSize: 12 }} />
+            </label>
+          </>
+        )}
+        <button type="submit" disabled={saving}
+          style={{ fontSize: 12, fontWeight: 700, color: '#fff', background: '#7C6BF0', border: 'none', borderRadius: 7, padding: '7px 14px', cursor: 'pointer' }}>
+          {saving ? 'Saving...' : 'Save Ergo Settings'}
+        </button>
+        <button type="button" onClick={() => onNavigate('/provider-keys')}
+          style={{ fontSize: 12, color: '#94A3B8', background: 'transparent', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 7, padding: '7px 12px', cursor: 'pointer' }}>
+          Manage BYOK Keys
+        </button>
+      </form>
+      {feedback && (
+        <div style={{ marginTop: 10, fontSize: 12, color: feedback.ok ? '#10B981' : '#F87171' }}>
+          {feedback.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function ModelHubPage() {
   const { token } = useAuth()
   const navigate = useNavigate()
@@ -468,8 +659,8 @@ export default function ModelHubPage() {
       list = list.filter(m => {
         const fam = (m.model_family || '').toLowerCase()
         const tags = (m.tags || []).join(' ').toLowerCase()
-        if (category === 'llm')       return ['llama','mistral','qwen','gemma','deepseek','phi','gpt','claude','llm'].some(k => fam.includes(k))
-        if (category === 'code')      return tags.includes('code') || fam.includes('code') || (m.name||'').toLowerCase().includes('code')
+        if (category === 'llm')       return ['llama','mistral','qwen','gemma','deepseek','phi','gpt','claude','ergo','llm'].some(k => fam.includes(k))
+        if (category === 'code')      return tags.includes('code') || tags.includes('coding') || fam.includes('code') || fam.includes('ergo') || (m.name||'').toLowerCase().includes('code')
         if (category === 'embedding') return fam.includes('embed') || fam.includes('bge') || tags.includes('embed')
         if (category === 'vision')    return tags.includes('vision') || tags.includes('image') || fam.includes('vision')
         if (category === 'audio')     return tags.includes('audio') || tags.includes('speech') || fam.includes('whisper')
@@ -491,9 +682,9 @@ export default function ModelHubPage() {
   }, [models, category, commercialOnly, search])
 
   const handleDeploy = useCallback((model) => {
-    setNotification({ type: 'info', message: `Deployment wizard for ${model.name} — coming in Phase 3F.` })
-    setTimeout(() => setNotification(null), 4000)
-  }, [])
+    const modelId = model?.model_id || model?.id || ''
+    navigate(`/deploy?model=${encodeURIComponent(modelId)}`)
+  }, [navigate])
 
   const handleImport = useCallback((hfModel) => {
     setNotification({ type: 'success', message: `Model ${hfModel.hf_id} imported into session registry.` })
@@ -607,6 +798,9 @@ export default function ModelHubPage() {
           <Shield size={12} /> Commercial OK only
         </label>
       </div>
+
+      {/* Amazon Ergo 1.0 Configuration & Readiness */}
+      <ErgoConfigPanel token={token} onNavigate={navigate} />
 
       {/* Stats bar */}
       <div style={{ display: 'flex', gap: 16, marginBottom: 20, fontSize: 12, color: '#475569' }}>

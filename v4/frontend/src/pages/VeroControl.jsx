@@ -31,19 +31,22 @@ const SEV_COLOR = { critical: '#ef4444', warning: '#F59E0B', info: '#0091FF' }
 
 /* "" Reusable stat card "" */
 function KpiBar({ label, value, color }) {
+    const hasValue = typeof value === 'number' && Number.isFinite(value)
     return (
-        <div style={{ marginBottom: 6 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
-                <span style={{ fontSize: 11, color: '#64748b' }}>{label}</span>
-                <span style={{ fontSize: 11, fontWeight: 600, color }}>{(value * 100).toFixed(0)}%</span>
+        <div style={{ marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#64748b', marginBottom: 3 }}>
+                <span>{label}</span>
+                <span style={{ color: hasValue ? color : '#64748b', fontWeight: 600 }}>
+                    {hasValue ? `${(value * 100).toFixed(0)}%` : 'N/A'}
+                </span>
             </div>
             <div style={{ height: 4, borderRadius: 999, background: 'rgba(255,255,255,0.06)' }}>
                 <div style={{
                     height: '100%', borderRadius: 999,
-                    width: `${Math.min(value * 100, 100)}%`,
-                    background: value >= 0.80 ? '#10B981' : value >= 0.60 ? '#F59E0B' : '#ef4444',
+                    width: hasValue ? `${Math.min(value * 100, 100)}%` : '0%',
+                    background: !hasValue ? '#475569' : value >= 0.80 ? '#10B981' : value >= 0.60 ? '#F59E0B' : '#ef4444',
                     transition: 'width 0.6s ease',
-                    boxShadow: `0 0 6px ${value >= 0.80 ? '#10B981' : value >= 0.60 ? '#F59E0B' : '#ef4444'}60`,
+                    boxShadow: hasValue ? `0 0 6px ${value >= 0.80 ? '#10B981' : value >= 0.60 ? '#F59E0B' : '#ef4444'}60` : 'none',
                 }} />
             </div>
         </div>
@@ -53,7 +56,8 @@ function KpiBar({ label, value, color }) {
 /* "" Agent health card "" */
 function AgentCard({ kpi, onInject }) {
     const meta = AGENT_META[kpi.name] || { label: kpi.name, icon: '', color: '#64748b' }
-    const statusColor = kpi.status === 'healthy' ? '#10B981' : kpi.status === 'degraded' ? '#F59E0B' : '#ef4444'
+    const isInitializing = kpi.status === 'initializing' || kpi.overall_score == null
+    const statusColor = isInitializing ? '#64748b' : kpi.status === 'healthy' ? '#10B981' : kpi.status === 'degraded' ? '#F59E0B' : '#ef4444'
     return (
         <div style={{
             background: 'rgba(255,255,255,0.03)',
@@ -87,15 +91,15 @@ function AgentCard({ kpi, onInject }) {
                 </div>
                 <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: 20, fontWeight: 800, color: meta.color }}>
-                        {(kpi.overall_score * 100).toFixed(0)}
+                        {kpi.overall_score != null ? (kpi.overall_score * 100).toFixed(0) : '—'}
                     </div>
                     <div style={{ fontSize: 10, color: '#64748b' }}>KPI</div>
                 </div>
             </div>
-            <KpiBar label="Responsiveness" value={kpi.kpis?.responsiveness ?? 0.9} color={meta.color} />
-            <KpiBar label="Decision Quality" value={kpi.kpis?.decision_quality ?? 0.88} color={meta.color} />
-            <KpiBar label="Cost Efficiency" value={kpi.kpis?.cost_efficiency ?? 0.85} color={meta.color} />
-            <KpiBar label="SLA Compliance" value={kpi.kpis?.sla ?? 0.97} color={meta.color} />
+            <KpiBar label="Responsiveness" value={kpi.kpis?.responsiveness} color={meta.color} />
+            <KpiBar label="Decision Quality" value={kpi.kpis?.decision_quality} color={meta.color} />
+            <KpiBar label="Cost Efficiency" value={kpi.kpis?.cost_efficiency} color={meta.color} />
+            <KpiBar label="SLA Compliance" value={kpi.kpis?.sla} color={meta.color} />
             {kpi.corrective_goals_injected > 0 && (
                 <div style={{
                     marginTop: 10, padding: '5px 10px', borderRadius: 8,
@@ -257,7 +261,7 @@ export default function VeroControl() {
                     ) : (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
                             {(agents.length > 0 ? agents : Object.keys(AGENT_META).map(name => ({
-                                name, status: 'healthy', overall_score: 0.92, kpis: { responsiveness: 0.94, decision_quality: 0.90, cost_efficiency: 0.88, sla: 0.97 }, corrective_goals_injected: 0
+                                name, status: 'initializing', overall_score: null, kpis: {}, corrective_goals_injected: 0
                             }))).map(kpi => (
                                 <AgentCard key={kpi.name} kpi={kpi} />
                             ))}

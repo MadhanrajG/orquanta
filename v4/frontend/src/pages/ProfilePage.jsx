@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { User, Key, Bell, Shield, Save, Eye, EyeOff, Copy, RefreshCw, CheckCircle, Plus, Trash2, Globe, Zap, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import { useAuth } from '../App.jsx'
@@ -53,6 +53,29 @@ export default function ProfilePage() {
     const [copiedInbound, setCopiedInbound] = useState(null) // id whose inbound URL was copied
 
     useEffect(() => {
+        if (!token) return
+        fetch(`${API}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+                if (data) {
+                    setProfileForm({
+                        full_name: data.name || data.full_name || '',
+                        email: data.email || '',
+                    })
+                }
+            })
+            .catch(() => {})
+        fetch(`${API}/api/v1/auth/notifications`, { headers: { Authorization: `Bearer ${token}` } })
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+                if (data?.preferences && typeof data.preferences === 'object') {
+                    setNotifState(prev => ({ ...prev, ...data.preferences }))
+                }
+            })
+            .catch(() => {})
+    }, [token])
+
+    useEffect(() => {
         if (tab === 'api') fetchApiKeys()
         if (tab === 'webhooks') fetchWebhooks()
     }, [tab])
@@ -91,12 +114,19 @@ export default function ProfilePage() {
 
     const handleRevokeKey = async (keyId) => {
         try {
-            await fetch(`${API}/api/v1/api-keys/${keyId}`, {
+            const res = await fetch(`${API}/api/v1/api-keys/${keyId}`, {
                 method: 'DELETE',
                 headers: { Authorization: `Bearer ${token}` },
             })
-            setApiKeys(ks => ks.filter(k => k.key_id !== keyId))
-        } catch { /* non-fatal */ }
+            if (res.ok) {
+                setApiKeys(ks => ks.filter(k => (k.id || k.key_id) !== keyId))
+            } else {
+                const err = await res.json().catch(() => ({}))
+                setError(err.detail || 'Failed to revoke API key')
+            }
+        } catch {
+            setError('Network error while revoking API key')
+        }
     }
 
     const copyCreatedKey = () => {
@@ -193,7 +223,6 @@ export default function ProfilePage() {
         }))
     }
 
-    // Bug 5 fix: call real API, with graceful fallback
     const handleSaveProfile = async (e) => {
         e.preventDefault(); setSaving(true); setError('')
         try {
@@ -202,16 +231,14 @@ export default function ProfilePage() {
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ full_name: profileForm.full_name, email: profileForm.email }),
             })
-            // Graceful fallback: if endpoint not found (404) still show success (demo mode)
-            if (res.ok || res.status === 404 || res.status === 405) {
+            if (res.ok) {
                 setSaved(true); setTimeout(() => setSaved(false), 2500)
             } else {
                 const err = await res.json().catch(() => ({}))
-                setError(err.detail || err.error || 'Failed to save profile')
+                setError(err.detail || err.error || `Failed to save profile (${res.status})`)
             }
         } catch {
-            // Network error "" still show success in demo/local mode
-            setSaved(true); setTimeout(() => setSaved(false), 2500)
+            setError('Network error — could not save profile changes.')
         } finally { setSaving(false) }
     }
 
@@ -243,20 +270,25 @@ export default function ProfilePage() {
         setApiKeyCopied(true); setTimeout(() => setApiKeyCopied(false), 2000)
     }
 
-    // Bug 7 fix: save notifications handler
     const handleSaveNotifications = async () => {
-        setSaving(true)
+        setSaving(true); setError('')
         try {
-            await fetch(`${API}/api/v1/auth/notifications`, {
+            const res = await fetch(`${API}/api/v1/auth/notifications`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ preferences: notifState }),
             })
-        } catch { /* graceful "" preferences saved locally */ }
-        finally {
+            if (res.ok) {
+                setNotifSaved(true)
+                setTimeout(() => setNotifSaved(false), 2500)
+            } else {
+                const err = await res.json().catch(() => ({}))
+                setError(err.detail || `Failed to save notification preferences (${res.status})`)
+            }
+        } catch {
+            setError('Network error — could not save notification preferences.')
+        } finally {
             setSaving(false)
-            setNotifSaved(true)
-            setTimeout(() => setNotifSaved(false), 2500)
         }
     }
 
@@ -425,22 +457,26 @@ export default function ProfilePage() {
                         {apiKeys.length === 0
                             ? <p className="text-xs text-slate-500">No API keys yet. Create one above.</p>
                             : <div className="space-y-3">
-                                {apiKeys.map(k => (
-                                    <div key={k.key_id} className="flex items-center justify-between py-2 border-b border-white/[0.04]">
+                                {apiKeys.map(k => {
+                                    const id = k.id || k.key_id
+                                    const lastUsed = k.last_used_at || k.last_used
+                                    return (
+                                    <div key={id} className="flex items-center justify-between py-2 border-b border-white/[0.04]">
                                         <div>
                                             <p className="text-sm text-slate-100 font-medium">{k.name}</p>
-                                            <p className="text-xs text-slate-500 font-mono mt-0.5">{k.key_prefix}"...</p>
+                                            <p className="text-xs text-slate-500 font-mono mt-0.5">{k.key_prefix}...</p>
                                             <p className="text-xs text-slate-600 mt-0.5">
                                                 Created {new Date(k.created_at).toLocaleDateString()}
-                                                {k.last_used ? ` - Last used ${new Date(k.last_used).toLocaleDateString()}` : ' - Never used'}
+                                                {lastUsed ? ` - Last used ${new Date(lastUsed).toLocaleDateString()}` : ' - Never used'}
                                             </p>
                                         </div>
-                                        <button onClick={() => handleRevokeKey(k.key_id)}
+                                        <button onClick={() => handleRevokeKey(id)}
                                             className="btn-ghost text-red-600 hover:text-red-300 flex items-center gap-1 text-xs px-3 py-1.5">
                                             <Trash2 size={13} /> Revoke
                                         </button>
                                     </div>
-                                ))}
+                                    )
+                                })}
                             </div>
                         }
                     </div>

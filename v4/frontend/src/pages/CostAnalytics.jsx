@@ -1,182 +1,168 @@
-import { SkeletonStatGrid, SkeletonChart } from '../components/Skeleton.jsx'
-﻿import { useState, useEffect } from'react'
-import { motion } from 'framer-motion'
-import { DollarSign, TrendingDown, Cloud, RefreshCw } from'lucide-react'
-import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, RadarChart, Radar, PolarGrid, PolarAngleAxis } from'recharts'
-import { useAuth } from'../App.jsx'
-
-const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
-
-// Simulated cost time series (in production: fetched from API)
-function genCostHistory(n = 30) {
- let v = 45; let cum = 0
- return Array.from({ length: n }, (_, i) => {
- v = Math.max(10, Math.min(200, v + (Math.random() - 0.45) * 25))
- cum += v
- return { day: `Day ${i + 1}`, daily: Math.round(v), cumulative: Math.round(cum) }
- })
-}
-
-const costHistory = genCostHistory()
-
-const providerData = [
- { provider:'CoreWeave', H100: 3.89, A100: 2.40, T4: 0.35 },
- { provider:'GCP', H100: 4.90, A100: 2.95, T4: 0.38 },
- { provider:'Azure', H100: 5.10, A100: 3.05, T4: 0.39 },
- { provider:'AWS', H100: 5.20, A100: 3.10, T4: 0.40 },
-]
-
-const providerRadar = [
- { metric:'Cost', CoreWeave: 95, AWS: 65, GCP: 72, Azure: 68 },
- { metric:'Speed', CoreWeave: 80, AWS: 90, GCP: 88, Azure: 85 },
- { metric:'Avail.', CoreWeave: 75, AWS: 95, GCP: 92, Azure: 90 },
- { metric:'Support', CoreWeave: 72, AWS: 88, GCP: 85, Azure: 90 },
- { metric:'Regions', CoreWeave: 60, AWS: 98, GCP: 90, Azure: 92 },
-]
+import { useState, useEffect, useCallback } from 'react'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
+import { API } from '../api.js'
 
 export default function CostAnalytics() {
- const { token } = useAuth()
- const [dashboard, setDashboard] = useState(null)
- const [prices, setPrices] = useState(null)
- const [forecast, setForecast] = useState(null)
+  const [usage, setUsage] = useState(null)
+  const [jobs, setJobs] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
 
- useEffect(() => {
- const headers = { Authorization: `Bearer ${token}` }
- const fetchAll = async () => {
- try {
- const [d, p, f] = await Promise.all([
- fetch(`${API}/api/v1/metrics/cost/dashboard`, { headers }).then(r => r.ok ? r.json() : null),
- fetch(`${API}/api/v1/metrics/spot-prices/H100`, { headers }).then(r => r.ok ? r.json() : null),
- fetch(`${API}/api/v1/metrics/forecast`, { headers }).then(r => r.ok ? r.json() : null),
- ])
- if (d) setDashboard(d)
- if (p) setPrices(p)
- if (f) setForecast(f)
- } catch { }
- }
- fetchAll()
- const t = setInterval(fetchAll, 30000)
- return () => clearInterval(t)
- }, [])
+  const loadAnalytics = useCallback(async () => {
+    const token = localStorage.getItem('orquanta_token') || ''
+    const headers = token ? { Authorization: `Bearer ${token}` } : {}
+    setLoading(true)
+    try {
+      const [uRes, jRes] = await Promise.all([
+        fetch(`${API}/api/v1/usage/summary`, { headers }),
+        fetch(`${API}/api/v1/jobs?limit=50`, { headers }),
+      ])
+      if (!uRes.ok && uRes.status === 401) {
+        setError('Sign in to view real usage and cost analytics.')
+        setLoading(false)
+        return
+      }
+      if (uRes.ok) {
+        setUsage(await uRes.json())
+      }
+      if (jRes.ok) {
+        const jData = await jRes.json()
+        setJobs(Array.isArray(jData) ? jData : (jData.jobs || []))
+      }
+      setError(null)
+    } catch (err) {
+      setError(err.message || 'Unable to load cost telemetry.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
- const cheapest = prices?.prices?.[0]
- const savings = cheapest ? `${(((5.20 - cheapest.current_price_usd_hr) / 5.20) * 100).toFixed(1)}%` :'-'
+  useEffect(() => {
+    loadAnalytics()
+  }, [loadAnalytics])
 
- return (
- <motion.div
-   initial={{ opacity: 0, y: 12 }}
-   animate={{ opacity: 1, y: 0 }}
-   transition={{ duration: 0.4, ease: [0.25, 0.46, 0.45, 0.94] }}
-   className="space-y-6 animate-fade-in">
- <div>
- <h1 className="text-2xl font-bold text-slate-800">Cost Analytics</h1>
- <p className="text-slate-500 text-sm mt-0.5">Real-time cost intelligence across all GPU providers</p>
- </div>
+  // Group observed jobs by provider or GPU type for real breakdown
+  const byProvider = jobs.reduce((acc, j) => {
+    const key = j.provider || j.gpu_type || 'unspecified'
+    acc[key] = (acc[key] || 0) + Number(j.cost_usd || 0)
+    return acc
+  }, {})
 
- {/* KPI Row */}
- <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
- {[
- { label:'Today Spend', value: `$${(dashboard?.governor_spend?.daily_spend_usd ?? 0).toFixed(2)}`, icon: DollarSign, color:'brand' },
- { label:'Daily Budget Left', value: `$${(dashboard?.governor_spend?.remaining_usd ?? 5000).toFixed(0)}`, icon: TrendingDown, color:'green' },
- { label:'Cheapest H100/hr', value: cheapest ? `$${cheapest.current_price_usd_hr.toFixed(2)}` :'-', icon: Cloud, color:'purple' },
- { label:'Savings vs On-Demand', value: savings, icon: DollarSign, color:'amber' },
- ].map(({ label, value, icon: Icon, color }) => {
- const clr = { brand:'text-lavender-500 bg-lavender-50', green:'text-emerald-600 bg-emerald-50', purple:'text-purple-600 bg-purple-50', amber:'text-amber-600 bg-amber-50' }[color]
- return (
- <div key={label} className="glass-card p-5" style={{ borderLeft: '3px solid', borderLeftColor: color === 'brand' ? '#7C6BF0' : color === 'green' ? '#10B981' : color === 'purple' ? '#7C3AED' : '#F59E0B' }}>
- <div className={`inline-flex p-2 rounded-lg ${clr} mb-3`}><Icon size={16} /></div>
- <p className="text-2xl font-bold text-slate-800" style={{ fontFamily: "'JetBrains Mono', monospace", fontVariantNumeric: 'tabular-nums' }}>{value}</p>
- <p className="text-xs text-slate-500 mt-0.5">{label}</p>
- </div>
- )
- })}
- </div>
+  const chartData = Object.entries(byProvider).map(([name, cost]) => ({
+    name,
+    cost: Number(cost.toFixed(4)),
+  }))
 
- {/* Charts */}
- <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
- {/* Daily Cost */}
- <div className="glass-card p-5">
- <h3 className="font-semibold text-slate-800 mb-4">Daily Spend (30-day)</h3>
- <ResponsiveContainer width="100%" height={200}>
- <AreaChart data={costHistory}>
- <defs>
- <linearGradient id="cost" x1="0" y1="0" x2="0" y2="1">
- <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
- <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
- </linearGradient>
- </defs>
- <XAxis dataKey="day" hide />
- <YAxis hide />
- <Tooltip contentStyle={{ background:'#FFFFFF', border:'1px solid #E2E8F0', borderRadius: 8, fontSize: 12, color: '#0F172A', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }} formatter={v => [`$${v}`,'Daily']} />
- <Area type="monotone" dataKey="daily" stroke="#10b981" strokeWidth={2} fill="url(#cost)" />
- </AreaChart>
- </ResponsiveContainer>
- </div>
+  const totalCost = Number(usage?.total_cost_usd ?? jobs.reduce((s, j) => s + Number(j.cost_usd || 0), 0))
+  const totalGpuHours = Number(usage?.total_gpu_hours ?? 0)
+  const totalJobs = usage?.total_jobs ?? jobs.length
+  const avgCostPerJob = totalJobs > 0 ? totalCost / totalJobs : 0
 
- {/* Provider Comparison */}
- <div className="glass-card p-5">
- <h3 className="font-semibold text-slate-800 mb-4">Spot Prices by Provider ($/hr)</h3>
- <ResponsiveContainer width="100%" height={200}>
- <BarChart data={providerData}>
- <XAxis dataKey="provider" tick={{ fill:'#475569', fontSize: 11 }} />
- <YAxis tick={{ fill:'#475569', fontSize: 11 }} />
- <Tooltip contentStyle={{ background:'#FFFFFF', border:'1px solid #E2E8F0', borderRadius: 8, fontSize: 12, color: '#0F172A', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }} formatter={v => [`$${v}/hr`,'']} />
- <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} />
- <Bar dataKey="H100" fill="#7c3aed" radius={[3, 3, 0, 0]} />
- <Bar dataKey="A100" fill="#5271f5" radius={[3, 3, 0, 0]} />
- <Bar dataKey="T4" fill="#10b981" radius={[3, 3, 0, 0]} />
- </BarChart>
- </ResponsiveContainer>
- </div>
- </div>
+  return (
+    <div style={{ padding: '24px 28px', color: '#f1f5f9', maxWidth: 1280, margin: '0 auto' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div>
+          <h1 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>Cost &amp; Spend Analytics</h1>
+          <p style={{ fontSize: 13, color: '#94a3b8', margin: '4px 0 0' }}>
+            Real billing ledger from recorded GPU jobs and usage summaries
+          </p>
+        </div>
+        <button
+          onClick={loadAnalytics}
+          style={{
+            padding: '8px 14px', borderRadius: 8, background: 'rgba(255,255,255,0.06)',
+            border: '1px solid rgba(255,255,255,0.12)', color: '#e2e8f0', cursor: 'pointer', fontSize: 12,
+          }}
+        >
+          Refresh Ledger
+        </button>
+      </div>
 
- {/* Provider radar + spot price table */}
- <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
- <div className="glass-card p-5">
- <h3 className="font-semibold text-slate-800 mb-4">Provider Capability Radar</h3>
- <ResponsiveContainer width="100%" height={220}>
- <RadarChart data={providerRadar}>
- <PolarGrid stroke="#E2E8F0" />
- <PolarAngleAxis dataKey="metric" tick={{ fill:'#475569', fontSize: 11 }} />
- <Radar name="CoreWeave" dataKey="CoreWeave" stroke="#10b981" fill="#10b981" fillOpacity={0.15} />
- <Radar name="AWS" dataKey="AWS" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.1} />
- <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} />
- </RadarChart>
- </ResponsiveContainer>
- </div>
+      {error && (
+        <div style={{
+          marginBottom: 18, padding: '12px 16px', borderRadius: 10,
+          background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#fca5a5', fontSize: 13,
+        }}>
+          {error}
+        </div>
+      )}
 
- {/* Live spot prices H100 */}
- <div className="glass-card p-5">
- <h3 className="font-semibold text-slate-800 mb-4">H100 Live Spot Prices</h3>
- <div className="space-y-2">
- {(prices?.prices || [
- { provider:'coreweave', region:'us-east1', current_price_usd_hr: 3.89, availability:'high' },
- { provider:'gcp', region:'us-central1', current_price_usd_hr: 4.90, availability:'medium' },
- { provider:'azure', region:'eastus', current_price_usd_hr: 5.10, availability:'high' },
- { provider:'aws', region:'us-east-1', current_price_usd_hr: 5.20, availability:'low' },
- ]).map((p, i) => (
- <div key={i} className="flex items-center gap-3 px-3 py-2.5 rounded-xl"
- style={{
- background: i === 0 ?'rgba(16,185,129,0.06)' :'rgba(12,26,58,0.02)',
- border: i === 0 ?'1px solid rgba(16,185,129,0.2)' :'1px solid #E2E8F0',
- }}>
- {i === 0 && <span className="badge badge-green text-xs">Best</span>}
- {i > 0 && <span className="text-xs font-semibold w-8 text-center" style={{ color:'#94A3B8' }}>#{i + 1}</span>}
- <span className="text-sm text-slate-600 flex-1">{p.provider} - {p.region}</span>
- <span className={`badge ${p.availability ==='high' ?'badge-green' : p.availability ==='medium' ?'badge-yellow' :'badge-red'}`}>{p.availability}</span>
- <span className="text-sm font-bold text-slate-800" style={{ fontFamily: "'JetBrains Mono', monospace" }}>${(p.current_price_usd_hr ?? 0).toFixed(2)}<span className="text-xs text-slate-500">/hr</span></span>
- </div>
- ))}
- </div>
- {forecast && (
- <div className="mt-4 pt-3 border-t border-slate-200">
- <p className="text-xs text-slate-500 uppercase tracking-wider font-medium mb-2">24h Demand Forecast</p>
- <p className="text-sm text-slate-600">{forecast.recommendation ==='pre-provision' ?'Recommend pre-provisioning - demand spike predicted' :
- forecast.recommendation ==='scale-down' ?'Scale down - demand trending lower' :'Hold current capacity'}</p>
- </div>
- )}
- </div>
- </div>
- </motion.div>
- )
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 22 }}>
+        <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 18 }}>
+          <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase' }}>Total Recorded Spend</div>
+          <div style={{ fontSize: 28, fontWeight: 700, marginTop: 6, fontFamily: "'JetBrains Mono', monospace" }}>
+            {loading && !usage ? '—' : `$${totalCost.toFixed(2)}`}
+          </div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>{totalJobs} tracked jobs</div>
+        </div>
+        <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 18 }}>
+          <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase' }}>GPU Compute Hours</div>
+          <div style={{ fontSize: 28, fontWeight: 700, marginTop: 6, fontFamily: "'JetBrains Mono', monospace" }}>
+            {loading && !usage ? '—' : totalGpuHours.toFixed(2)}
+          </div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>Reported by /api/v1/usage/summary</div>
+        </div>
+        <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 18 }}>
+          <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase' }}>Average Cost / Job</div>
+          <div style={{ fontSize: 28, fontWeight: 700, marginTop: 6, fontFamily: "'JetBrains Mono', monospace" }}>
+            {loading && !usage ? '—' : `$${avgCostPerJob.toFixed(3)}`}
+          </div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>Computed from ledger</div>
+        </div>
+      </div>
+
+      <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 20, marginBottom: 22 }}>
+        <h2 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 14px' }}>Spend Breakdown by Provider / GPU</h2>
+        {chartData.length === 0 ? (
+          <div style={{ color: '#64748b', fontSize: 13, padding: '32px 0', textAlign: 'center' }}>
+            No job cost records available yet. Run a GPU workload to populate real cost analytics.
+          </div>
+        ) : (
+          <div style={{ height: 240 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#94a3b8" fontSize={11} />
+                <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8 }} />
+                <Bar dataKey="cost" name="Spend ($)" fill="#00d4ff" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
+
+      <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 20 }}>
+        <h2 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 12px' }}>Job Cost Ledger</h2>
+        {jobs.length === 0 ? (
+          <div style={{ color: '#64748b', fontSize: 13, padding: '16px 0' }}>No jobs recorded yet.</div>
+        ) : (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead>
+              <tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                <th style={{ padding: '8px 6px' }}>Job ID</th>
+                <th style={{ padding: '8px 6px' }}>GPU</th>
+                <th style={{ padding: '8px 6px' }}>Provider</th>
+                <th style={{ padding: '8px 6px' }}>Status</th>
+                <th style={{ padding: '8px 6px', textAlign: 'right' }}>Cost (USD)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {jobs.slice(0, 20).map((j, idx) => (
+                <tr key={j.job_id || idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                  <td style={{ padding: '8px 6px', fontFamily: "'JetBrains Mono', monospace" }}>{j.job_id}</td>
+                  <td style={{ padding: '8px 6px' }}>{j.gpu_type || '—'}</td>
+                  <td style={{ padding: '8px 6px' }}>{j.provider || '—'}</td>
+                  <td style={{ padding: '8px 6px' }}>{j.status || '—'}</td>
+                  <td style={{ padding: '8px 6px', textAlign: 'right', fontFamily: "'JetBrains Mono', monospace" }}>
+                    ${Number(j.cost_usd || 0).toFixed(4)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
 }

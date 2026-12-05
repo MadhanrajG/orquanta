@@ -1,4 +1,4 @@
-﻿/**
+/**
  * OrQuanta - Live GPU Pricing Page
  * Shows real-time GPU spot prices from Lambda Labs, RunPod, Vast.ai, and AWS
  * Data sourced from /api/v1/pricing (refreshed every 60s server-side)
@@ -17,33 +17,19 @@ const PROVIDER_INFO = {
 }
 
 const GPU_CLASSES = ['All','A10','A100','H100','RTX 4090','RTX 3090','T4','V100']
-// Demo data shown when provider API keys are not yet configured
-const MOCK_LISTINGS = [
-  { provider: 'lambda', instance_id: 'gpu_1xa10_sxm4_24gb', gpu_type: 'A10', gpu_count: 1, vram_gb: 24, price_per_hr: 0.60, price_per_hr_fmt: '$0.60/hr', region: 'us-east-1', available: true, is_mock: true },
-  { provider: 'runpod', instance_id: 'SECURE_CLOUD', gpu_type: 'RTX 4090', gpu_count: 1, vram_gb: 24, price_per_hr: 0.74, price_per_hr_fmt: '$0.74/hr', region: 'US', available: true, is_mock: true },
-  { provider: 'vastai', instance_id: 'vastai-h100-1', gpu_type: 'H100', gpu_count: 1, vram_gb: 80, price_per_hr: 2.49, price_per_hr_fmt: '$2.49/hr', region: 'EU', available: true, is_mock: true },
-  { provider: 'lambda', instance_id: 'gpu_1xa100_sxm4_40gb', gpu_type: 'A100', gpu_count: 1, vram_gb: 40, price_per_hr: 1.10, price_per_hr_fmt: '$1.10/hr', region: 'us-west-2', available: true, is_mock: true },
-  { provider: 'runpod', instance_id: 'COMMUNITY_CLOUD', gpu_type: 'A100', gpu_count: 1, vram_gb: 80, price_per_hr: 1.64, price_per_hr_fmt: '$1.64/hr', region: 'CA', available: true, is_mock: true },
-  { provider: 'vastai', instance_id: 'vastai-rtx3090-1', gpu_type: 'RTX 3090', gpu_count: 1, vram_gb: 24, price_per_hr: 0.26, price_per_hr_fmt: '$0.26/hr', region: 'US', available: true, is_mock: true },
-  { provider: 'lambda', instance_id: 'gpu_8xa100_sxm4_40gb', gpu_type: 'A100', gpu_count: 8, vram_gb: 320, price_per_hr: 8.80, price_per_hr_fmt: '$8.80/hr', region: 'us-east-1', available: true, is_mock: true },
-  { provider: 'aws', instance_id: 'p3.2xlarge', gpu_type: 'V100', gpu_count: 1, vram_gb: 16, price_per_hr: 3.06, price_per_hr_fmt: '$3.06/hr', region: 'us-east-1', available: true, is_mock: true },
-  { provider: 'runpod', instance_id: 'SECURE_H100', gpu_type: 'H100', gpu_count: 1, vram_gb: 80, price_per_hr: 2.89, price_per_hr_fmt: '$2.89/hr', region: 'EU', available: true, is_mock: true },
-  { provider: 'vastai', instance_id: 'vastai-t4-1', gpu_type: 'T4', gpu_count: 1, vram_gb: 16, price_per_hr: 0.11, price_per_hr_fmt: '$0.11/hr', region: 'US', available: true, is_mock: true },
-]
-
-
 
 export default function LivePricing() {
  const [listings, setListings] = useState([])
  const [summary, setSummary] = useState(null)
  const [health, setHealth] = useState(null)
  const [loading, setLoading] = useState(true)
+ const [fetchError, setFetchError] = useState(null)
  const [lastRefresh, setLastRefresh] = useState(null)
  const [filter, setFilter] = useState({ gpu:'All', maxPrice:'', minVram:'', provider:'' })
  const [view, setView] = useState('listings') //'listings' |'summary'
-  const [isMockData, setIsMockData] = useState(false)
 
  const fetchData = async () => {
+ setLoading(true)
  try {
  const params = new URLSearchParams()
  if (filter.gpu !=='All') params.set('gpu_type', filter.gpu)
@@ -59,20 +45,22 @@ export default function LivePricing() {
  ])
 
  if (pRes.ok) {
-      const d = await pRes.json()
-      const live = d.listings || []
-      setListings(live.length > 0 ? live : MOCK_LISTINGS)
-      if (live.length === 0) console.info('[OrQuanta] No live prices — showing demo data')
-      setLastRefresh(d.updated_at || new Date().toISOString())
-    } else {
-      setListings(MOCK_LISTINGS)
-    }
+ const d = await pRes.json()
+ setListings(d.listings || [])
+ setLastRefresh(d.updated_at || new Date().toISOString())
+ setFetchError(null)
+ } else {
+ const err = await pRes.json().catch(() => ({}))
+ setListings([])
+ setFetchError(err.detail || `Pricing API returned HTTP ${pRes.status}`)
+ }
  if (sRes.ok) { const d = await sRes.json(); setSummary(d) }
  if (hRes.ok) { const d = await hRes.json(); setHealth(d) }
  } catch (e) {
-    console.error('Pricing fetch error:', e)
-    setListings(MOCK_LISTINGS)
-    } finally {
+ console.error('Pricing fetch error:', e)
+ setListings([])
+ setFetchError(e.message || 'Failed to reach pricing API.')
+ } finally {
  setLoading(false)
  }
  }
@@ -93,16 +81,14 @@ export default function LivePricing() {
  <h1 className="text-2xl font-bold text-slate-800" style={{ display:'flex', alignItems:'center', gap: 10 }}>
  <span style={{ fontSize: 24 }}></span> Live GPU Pricing
  </h1>
- {listings.length > 0 && listings[0] && listings[0].is_mock && (
+ {fetchError && (
     <div style={{
-      marginTop: 8, padding: '5px 12px', borderRadius: 8,
+      marginTop: 8, padding: '6px 12px', borderRadius: 8,
       display: 'inline-flex', alignItems: 'center', gap: 8,
-      background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)',
+      background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
     }}>
-      <span style={{ fontSize: 11, color: '#F59E0B', fontWeight: 700 }}>DEMO</span>
-      <span style={{ fontSize: 11, color: '#94A3B8' }}>
-        Sample prices shown. Add provider API keys to load live data.
-      </span>
+      <span style={{ fontSize: 11, color: '#EF4444', fontWeight: 700 }}>UNAVAILABLE</span>
+      <span style={{ fontSize: 11, color: '#64748B' }}>{fetchError}</span>
     </div>
   )}
  <p className="text-slate-500 text-sm mt-1">
@@ -140,7 +126,7 @@ export default function LivePricing() {
  }}>
  <span style={{
  width: 7, height: 7, borderRadius:'50%',
- background: isLive ?'#10B981' : info.status ==='fallback' ?'#F59E0B' :'#EF4444',
+ background: isLive ?'#10B981' : (info.status ==='fallback' || info.status === 'unconfigured') ?'#F59E0B' :'#EF4444',
  display:'inline-block',
  animation: isLive ? 'telemetryPulse 2s ease-in-out infinite' : 'none',
  }} />
@@ -148,7 +134,7 @@ export default function LivePricing() {
  {info.name}
  </span>
  <span style={{ fontSize: 10, color:'#94A3B8' }}>
- {isLive ?'Live' : info.status ==='fallback' ?'Cached' :'Offline'}
+ {isLive ? 'Live' : info.status === 'unconfigured' ? 'Unconfigured (Ref)' : info.status === 'fallback' ? 'Reference' : 'Offline'}
  </span>
  </div>
  )
@@ -292,12 +278,13 @@ export default function LivePricing() {
  ) : listings.map((l, i) => {
  const pi = PROVIDER_INFO[l.provider] || {}
  const isAws = l.provider ==='aws'
+ const isRef = l.is_live === false || l.availability === 'reference_only' || isAws
  return (
  <tr key={`${l.provider}-${l.instance_id}-${i}`}
  style={{
  borderBottom:'1px solid #F1F5F9',
  background: i % 2 === 0 ?'transparent' :'#FAFBFC',
- opacity: isAws ? 0.6 : 1
+ opacity: isRef ? 0.72 : 1
  }}
  onMouseEnter={e => e.currentTarget.style.background = 'rgba(124,107,240,0.03)'}
  onMouseLeave={e => e.currentTarget.style.background = i % 2 === 0 ? 'transparent' : '#FAFBFC'}>
@@ -305,8 +292,8 @@ export default function LivePricing() {
  <div style={{ display:'flex', alignItems:'center', gap: 6 }}>
  <span style={{
  width: 8, height: 8, borderRadius:'50%',
- background: pi.dot ||'#888', flexShrink: 0,
- animation: !isAws ? 'telemetryPulse 2s ease-in-out infinite' : 'none',
+ background: isRef ? '#F59E0B' : (pi.dot ||'#888'), flexShrink: 0,
+ animation: !isRef ? 'telemetryPulse 2s ease-in-out infinite' : 'none',
  }} />
  <span style={{ color: pi.color ||'#0F172A', fontWeight: 600, whiteSpace:'nowrap' }}>
  {l.provider_label}
@@ -320,13 +307,13 @@ export default function LivePricing() {
  <td style={{ padding:'12px 14px' }}>
  <span style={{
  fontWeight: 800, fontSize: 15,
- color: isAws ?'#F59E0B' :'#10B981',
+ color: isRef ?'#F59E0B' :'#10B981',
  fontFamily: "'JetBrains Mono', monospace",
  fontVariantNumeric: 'tabular-nums',
  }}>
  {l.price_per_hr_fmt}
  </span>
- {isAws && <span style={{ fontSize: 10, color:'#F59E0B', marginLeft: 4 }}>ref</span>}
+ {isRef && <span style={{ fontSize: 10, color:'#F59E0B', marginLeft: 4 }}>ref</span>}
  </td>
  <td style={{ padding:'12px 14px', color:'#475569', fontSize: 12, fontFamily: "'JetBrains Mono', monospace" }}>{l.cost_8hr_fmt}</td>
  <td style={{ padding:'12px 14px' }}>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { API } from '../api.js'
 
 /* """ Command Palette + Keyboard Shortcuts """""""""""""""""""""""""""""
  - Cmd/Ctrl+K open command palette
@@ -55,8 +56,8 @@ const SHORTCUT_HELP = [
  {
  group:'Global', items: [
  { keys: ['Esc'], desc:'Close overlays / cancel' },
- { keys: ['',''], desc:'Navigate palette results' },
- { keys: [''], desc:'Execute selected command' },
+ { keys: ['↑', '↓'], desc:'Navigate palette results' },
+ { keys: ['Enter'], desc:'Execute selected command' },
  ]
  },
 ]
@@ -124,19 +125,36 @@ function CommandPalette({ onClose, onNavigate }) {
  useEffect(() => { setTimeout(() => inputRef.current?.focus(), 50) }, [])
  useEffect(() => { setSelected(0) }, [query])
 
- const execute = useCallback((cmd) => {
+ const execute = useCallback(async (cmd) => {
  onClose()
  if (cmd.action.startsWith('nav://')) {
  const path = cmd.action.replace('nav://','') ||'/'
  onNavigate(path ||'/')
  } else if (cmd.action ==='assistant') {
  document.getElementById('assistant-toggle')?.click()
+ } else if (cmd.action ==='prices') {
+ onNavigate('/pricing')
+ } else if (cmd.action ==='theme') {
+ document.documentElement.classList.toggle('oq-compact')
  } else if (cmd.action ==='refresh') {
  window.location.reload()
  } else if (cmd.action ==='estop') {
  if (window.confirm('Emergency stop ALL instances? This will terminate all running GPU jobs.')) {
- fetch('/emergency-stop', { method:'POST' }).catch(() => { })
- alert('Emergency stop signal sent. All instances will terminate within 30 seconds.')
+ try {
+ const token = localStorage.getItem('orquanta_token') || ''
+ const res = await fetch(`${API}/api/v1/agents/emergency-stop?reason=Command%20palette%20emergency%20stop`, {
+ method:'POST',
+ headers: token ? { Authorization: `Bearer ${token}` } : {},
+ })
+ if (res.ok) {
+ alert('Emergency stop activated. All autonomous provisioning halted.')
+ } else {
+ const err = await res.json().catch(() => ({}))
+ alert(`Emergency stop failed (${res.status}): ${err.detail || 'Unauthorized or server error'}`)
+ }
+ } catch {
+ alert('Failed to reach OrQuanta API for emergency stop.')
+ }
  }
  }
  }, [onClose, onNavigate])
@@ -189,15 +207,15 @@ function CommandPalette({ onClose, onNavigate }) {
   {cmd.label}
   </span>
   <div className="flex gap-1 shrink-0">
-  {cmd.shortcut.split('').map((k, j) => <Kbd key={j}>{k}</Kbd>)}
+  {cmd.shortcut.split(' ').map((k, j) => <Kbd key={j}>{k}</Kbd>)}
   </div>
   </motion.button>
   ))
   )}
   </motion.div>
   <div className="px-4 py-2.5 border-t flex items-center gap-4 text-xs text-slate-500" style={{ borderColor:'rgba(255,255,255,0.06)' }}>
-  <span><Kbd></Kbd> navigate</span>
-  <span><Kbd></Kbd> run</span>
+  <span><Kbd>↑</Kbd> <Kbd>↓</Kbd> navigate</span>
+  <span><Kbd>Enter</Kbd> run</span>
   <span><Kbd>Esc</Kbd> close</span>
   </div>
   </motion.div>
@@ -218,7 +236,7 @@ export function useCommandPalette(navigate) {
  const isInput = ['INPUT','TEXTAREA','SELECT'].includes(tag)
 
  // Cmd/Ctrl+K
- if ((e.metaKey || e.ctrlKey) && e.key ==='k') {
+ if ((e.metaKey || e.ctrlKey) && (e.key || '').toLowerCase() ==='k') {
  e.preventDefault(); setPaletteOpen(p => !p); return
  }
  if (isInput) return
