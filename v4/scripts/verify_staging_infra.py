@@ -114,6 +114,10 @@ def run_alembic_and_roundtrip(pg_url: str, skip_celery: bool, timeout: int) -> d
     from datetime import datetime, timezone
     from v4.execution import job_db
 
+    # Patch job_db to use the PostgreSQL URL for this roundtrip
+    job_db.DATABASE_URL = pg_url
+    job_db.USE_PG = True
+
     org_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
     idem = f"staging-probe-{uuid.uuid4().hex}"
