@@ -30,18 +30,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, HttpUrl
 
 from ..middleware.auth import get_current_user
-from ...database.persistence import (
-    create_webhook_record,
-    delete_webhook_record,
-    get_webhook_by_inbound_token,
-    get_webhook_record,
-    list_active_webhooks_for_event,
-    list_webhook_deliveries,
-    list_webhook_records,
-    record_webhook_delivery,
-    set_webhook_disabled,
-    update_webhook_record,
-)
 
 logger = logging.getLogger("orquanta.webhooks")
 
@@ -49,6 +37,34 @@ router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
 
 WEBHOOK_SIGNING_SECRET = os.getenv("WEBHOOK_SIGNING_SECRET", secrets.token_hex(32))
 APP_URL = os.getenv("APP_URL", "https://orquanta.com")
+
+
+def _get_persistence():
+    """Lazy import to avoid test collection issues."""
+    from ...database.persistence import (
+        create_webhook_record,
+        delete_webhook_record,
+        get_webhook_by_inbound_token,
+        get_webhook_record,
+        list_active_webhooks_for_event,
+        list_webhook_deliveries,
+        list_webhook_records,
+        record_webhook_delivery,
+        set_webhook_disabled,
+        update_webhook_record,
+    )
+    return {
+        "create_webhook_record": create_webhook_record,
+        "delete_webhook_record": delete_webhook_record,
+        "get_webhook_by_inbound_token": get_webhook_by_inbound_token,
+        "get_webhook_record": get_webhook_record,
+        "list_active_webhooks_for_event": list_active_webhooks_for_event,
+        "list_webhook_deliveries": list_webhook_deliveries,
+        "list_webhook_records": list_webhook_records,
+        "record_webhook_delivery": record_webhook_delivery,
+        "set_webhook_disabled": set_webhook_disabled,
+        "update_webhook_record": update_webhook_record,
+    }
 
 
 def _owns_webhook(hook: dict[str, Any] | None, user: dict[str, Any]) -> bool:
@@ -96,6 +112,7 @@ async def create_webhook(body: WebhookCreate, user: CurrentUser):
     """Register a new outbound webhook."""
     import asyncio
     from ...security.safe_http import UnsafeDestination, resolve_public
+    pers = _get_persistence()
     try:
         await asyncio.to_thread(resolve_public, str(body.url))
     except UnsafeDestination as exc:
@@ -117,7 +134,7 @@ async def create_webhook(body: WebhookCreate, user: CurrentUser):
         "last_delivery": None,
         "delivery_count": 0,
     }
-    persisted = create_webhook_record(record)
+    persisted = pers["create_webhook_record"](record)
     logger.info(f"[Webhooks] Registered {wid} for {user['sub']}")
     out = _to_out(persisted)
     out.signing_secret = persisted["secret"]
@@ -128,23 +145,26 @@ async def create_webhook(body: WebhookCreate, user: CurrentUser):
 @router.get("/", response_model=list[WebhookOut])
 async def list_webhooks(user: CurrentUser):
     """List all webhooks for the current user."""
-    hooks = list_webhook_records(user["sub"], organization_id=user.get("org_id"))
+    pers = _get_persistence()
+    hooks = pers["list_webhook_records"](user["sub"], organization_id=user.get("org_id"))
     return [_to_out(w) for w in hooks]
 
 
 @router.delete("/{webhook_id}", status_code=204)
 async def delete_webhook(webhook_id: str, user: CurrentUser):
     """Remove a webhook."""
-    hook = get_webhook_record(webhook_id)
+    pers = _get_persistence()
+    hook = pers["get_webhook_record"](webhook_id)
     if not _owns_webhook(hook, user):
         raise HTTPException(status_code=404, detail="Webhook not found")
-    delete_webhook_record(webhook_id)
+    pers["delete_webhook_record"](webhook_id)
 
 
 @router.patch("/{webhook_id}", response_model=WebhookOut)
 async def update_webhook(webhook_id: str, body: WebhookCreate, user: CurrentUser):
     """Update webhook configuration (URL, events, description)."""
-    hook = get_webhook_record(webhook_id)
+    pers = _get_persistence()
+    hook = pers["get_webhook_record"](webhook_id)
     if not _owns_webhook(hook, user):
         raise HTTPException(status_code=404, detail="Webhook not found")
     import asyncio
@@ -153,7 +173,7 @@ async def update_webhook(webhook_id: str, body: WebhookCreate, user: CurrentUser
         await asyncio.to_thread(resolve_public, str(body.url))
     except UnsafeDestination as exc:
         raise HTTPException(status_code=400, detail=f"Webhook URL rejected: {exc}")
-    updated = update_webhook_record(webhook_id, str(body.url), body.events, body.description)
+    updated = pers["update_webhook_record"](webhook_id, str(body.url), body.events, body.description)
     logger.info(f"[Webhooks] Updated {webhook_id} for {user['sub']}")
     return _to_out(updated or hook)
 
@@ -161,27 +181,30 @@ async def update_webhook(webhook_id: str, body: WebhookCreate, user: CurrentUser
 @router.post("/{webhook_id}/enable", status_code=204)
 async def enable_webhook(webhook_id: str, user: CurrentUser):
     """Enable a webhook (resume deliveries)."""
-    hook = get_webhook_record(webhook_id)
+    pers = _get_persistence()
+    hook = pers["get_webhook_record"](webhook_id)
     if not _owns_webhook(hook, user):
         raise HTTPException(status_code=404, detail="Webhook not found")
-    set_webhook_disabled(webhook_id, False)
+    pers["set_webhook_disabled"](webhook_id, False)
     logger.info(f"[Webhooks] Enabled {webhook_id} for {user['sub']}")
 
 
 @router.post("/{webhook_id}/disable", status_code=204)
 async def disable_webhook(webhook_id: str, user: CurrentUser):
     """Disable a webhook (suspend deliveries)."""
-    hook = get_webhook_record(webhook_id)
+    pers = _get_persistence()
+    hook = pers["get_webhook_record"](webhook_id)
     if not _owns_webhook(hook, user):
         raise HTTPException(status_code=404, detail="Webhook not found")
-    set_webhook_disabled(webhook_id, True)
+    pers["set_webhook_disabled"](webhook_id, True)
     logger.info(f"[Webhooks] Disabled {webhook_id} for {user['sub']}")
 
 
 @router.post("/{webhook_id}/test", status_code=200)
 async def test_webhook(webhook_id: str, user: CurrentUser):
     """Test-fire a webhook with a sample job_completed event."""
-    hook = get_webhook_record(webhook_id)
+    pers = _get_persistence()
+    hook = pers["get_webhook_record"](webhook_id)
     if not _owns_webhook(hook, user):
         raise HTTPException(status_code=404, detail="Webhook not found")
 
@@ -208,10 +231,11 @@ async def test_webhook(webhook_id: str, user: CurrentUser):
 @router.get("/{webhook_id}/deliveries")
 async def get_deliveries(webhook_id: str, user: CurrentUser):
     """Get delivery log for a webhook."""
-    hook = get_webhook_record(webhook_id)
+    pers = _get_persistence()
+    hook = pers["get_webhook_record"](webhook_id)
     if not _owns_webhook(hook, user):
         raise HTTPException(status_code=404, detail="Webhook not found")
-    return list_webhook_deliveries(webhook_id, limit=50)
+    return pers["list_webhook_deliveries"](webhook_id, limit=50)
 
 
 @router.post("/inbound/{token}", status_code=202)
@@ -224,7 +248,8 @@ async def inbound_trigger(token: str, request: Request):
 
     Returns: { "job_id": "job-xxxx", "status": "queued" }
     """
-    hook = get_webhook_by_inbound_token(token)
+    pers = _get_persistence()
+    hook = pers["get_webhook_by_inbound_token"](token)
     if not hook or hook.get("disabled"):
         raise HTTPException(status_code=403, detail="Invalid inbound token")
     user_id = hook["user_id"]
@@ -266,7 +291,8 @@ async def dispatch_event(event_type: str, data: dict[str, Any], user_id: str | N
     Fire all registered webhooks for an event.
     Called by agents after job completion/failure/cost alert.
     """
-    targets = list_active_webhooks_for_event(event_type, user_id=user_id)
+    pers = _get_persistence()
+    targets = pers["list_active_webhooks_for_event"](event_type, user_id=user_id)
     for hook in targets:
         payload = {"event": event_type, "ts": time.time(), **data}
         await _fire_webhook(hook, event_type, payload)
@@ -321,7 +347,8 @@ async def _fire_webhook(
             await _asyncio.sleep(0.25 * attempt)
 
     try:
-        record_webhook_delivery(hook["id"], delivery)
+        pers = _get_persistence()
+        pers["record_webhook_delivery"](hook["id"], delivery)
     except Exception as exc:
         logger.warning(f"[Webhooks] Failed to persist delivery log for {hook['id']}: {exc}")
 

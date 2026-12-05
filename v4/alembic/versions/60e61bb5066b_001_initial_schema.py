@@ -140,7 +140,7 @@ def upgrade() -> None:
     sa.Column('artifacts', sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
     sa.Column('gpu_peak_util_pct', sa.Numeric(precision=5, scale=2), nullable=True),
     sa.Column('gpu_peak_mem_gb', sa.Numeric(precision=8, scale=2), nullable=True),
-    sa.Column('metadata', sa.JSON(), nullable=False),
+    sa.Column('metadata', sa.JSON(), nullable=False, server_default=sa.text("'{}'")),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('completed_at', sa.DateTime(timezone=True), nullable=True),
