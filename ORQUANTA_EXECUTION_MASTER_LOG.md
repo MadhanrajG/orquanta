@@ -4,6 +4,13 @@
 **Branch:** main · **HEAD:** f6c85f7 (local commits only; NOT pushed)
 **Owner boundary:** engineering executes; owner approves git release, credentials, spend, protected files.
 
+## Cycle 2026-12-05 (cont.) — Release Gate 2 (CI + staging)
+
+- Published `release/orquanta-2.0-rc1` (367c3c1) → origin; opened PR #2 (https://github.com/MadhanrajG/orquanta/pull/2). NOT merged.
+- **CI FAILED** (runs 47505772130 Integration, 47505772120 $0 Stack). Root cause B0: release not self-contained — `v4/conftest.py` (test harness) + ~40 `v4/tests/*.py` are UNTRACKED; `integration-tests.yml` references missing `test_postgresql_byok_rag.py`; `test_api/e2e/job_lifecycle` fail without the untracked `v4/conftest.py`.
+- Local 849-pass baseline ran against these UNCOMMITTED files → not reproducible from the repo.
+- Owner decision required: authorize 9th commit adding the untracked test harness/tests; then re-run CI. Staging (Phase 3) not started (CI red). No merge/deploy/DNS/creds.
+
 ## Cycle 2026-12-05 (cont.) — Release Gate 1 (repo integrity + CI/staging prep)
 
 - Release boundary: 7 local commits (59fa59a..7b4177d), all belong; 0 staged; 60 modified + 403 untracked = pre-existing user work, EXCLUDED (no `git add -A`).

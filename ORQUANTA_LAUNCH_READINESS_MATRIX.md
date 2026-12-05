@@ -9,7 +9,7 @@ Legend: `VERIFIED` (executed here) · `IMPLEMENTED NOT VERIFIED` (code present, 
 | # | Area | Status | Evidence (command → result) |
 |---|------|--------|------------------------------|
 | 1 | Application functionality | **VERIFIED (local)** | `pytest v4/tests` → 849 pass / 0 fail; import 336 routes; `GET /health` 200 |
-| 2 | CI & automated tests | **IMPLEMENTED NOT VERIFIED** | `.github/workflows/integration-tests.yml` (6 jobs) defined; live run BLOCKED (no Docker/CI; unpushed) |
+| 2 | CI & automated tests | **FAILED** | PR #2 → runs 47505772130/47505772120 FAILED. Root cause: untracked `v4/conftest.py` + ~40 `v4/tests/*.py`; `test_postgresql_byok_rag.py` missing; `test_api/e2e/job_lifecycle` fail without harness. Release not self-contained. |
 | 3 | PostgreSQL 16 / Redis 7 / Celery | **BLOCKED** | 37 skips: "PostgreSQL not available", "Redis not available"; Docker absent locally |
 | 4 | Live AI provider integrations | **IMPLEMENTED NOT VERIFIED** | Adapters + `v4/scripts/smoke_credentials.py` ready → verified=0 skipped=4 (no creds) |
 | 5 | GPU lifecycle (RunPod) | **IMPLEMENTED NOT VERIFIED** | Mock lifecycle tests pass; real provisioning needs RUNPOD_API_KEY (not set; paid calls forbidden) |

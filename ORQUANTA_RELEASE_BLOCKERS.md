@@ -6,7 +6,8 @@
 
 | ID | Blocker | Impact | Unblock action (owner) |
 |----|---------|--------|------------------------|
-| B1 | `main` has no upstream; nothing pushed | CI never runs; no release boundary on remote | Authorize `git push -u origin main` + PR |
+| B0 | **CRITICAL — release not self-contained.** `v4/conftest.py` (session test harness: hermetic SQLite + module-global restore) and ~40 `v4/tests/*.py` are UNTRACKED. Committed CI checks out only tracked files. | **CI FAILED** (runs 47505772130, 47505772120). `integration-tests.yml` errors `file not found: v4/tests/test_postgresql_byok_rag.py`; `test_api/test_e2e/test_job_lifecycle` fail en masse without `v4/conftest.py`. Local 849-pass depended on these uncommitted files. | Authorize a 9th commit adding `v4/conftest.py` + the untracked `v4/tests/*.py` (+ `v4/inference/gateway_db.py` if imported) so the suite is reproducible. Then re-run CI. |
+| B1 | `main` has no upstream; release branch pushed but PR unmerged | CI ran on PR; merge blocked | Owner merges PR #2 only after CI green |
 | B2 | Docker unavailable on this host | PostgreSQL16/Redis7/Celery integration UNVERIFIED (37 skips) | Run `integration-tests.yml` in GitHub Actions (services provided) |
 | B3 | No sandbox credentials | Stripe/RunPod/LLM/Bedrock IMPLEMENTED NOT VERIFIED | Provide creds via env/secret store; run `python -m v4.scripts.smoke_credentials` |
 | B4 | No staging deploy access | `/app/` routing + edge E2E + browser acceptance UNVERIFIED | Authorize staging deploy (Cloudflare Pages+Worker, Render) |
