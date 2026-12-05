@@ -269,7 +269,15 @@ All routers and main.py must use `get_xyz()` — never instantiate directly.
 | `GITHUB_CLIENT_ID` | no | `""` | GitHub OAuth2 — enables /auth/github login |
 | `GITHUB_CLIENT_SECRET` | no | `""` | GitHub OAuth2 client secret |
 | `APP_URL` | no | `https://orquanta.com` | Base URL used in OAuth redirects + webhook inbound URLs |
-| `WEBHOOK_SIGNING_SECRET` | no | random per-process | HMAC-SHA256 key for outbound webhook signatures |
+| `WEBHOOK_SIGNING_SECRET` | no | random per-process | Legacy; each webhook now gets its own secret (returned once at creation) |
+| `REDIS_URL` | YES prod | `redis://localhost:6379/0` | JWT revocation store (auth fails closed without it) |
+| `ORQUANTA_ENCRYPTION_KEY` | YES prod | none | Fernet key for BYOK credential encryption |
+| `TRUSTED_PROXY_CIDRS` | no | `""` (trust none) | Proxies whose `X-Forwarded-For` is honoured for login rate limiting |
+| `INFERENCE_ALLOW_PLATFORM_CREDENTIALS` | no | `true` | Allow platform provider keys when a user has no BYOK key |
+| `INFERENCE_PLATFORM_ORG_BUDGET_USD` | no | `10.0` | Per-org cap on platform-credential inference spend |
+| `ORQUANTA_SQLITE_PATH` | no | `./orquanta_local.db` | SQLite fallback path (tests point it at a temp dir) |
+
+With `ENV=production` or `staging`, startup aborts unless `DATABASE_URL` (PostgreSQL), `REDIS_URL`, a ≥32-byte `JWT_SECRET_KEY` and a valid `ORQUANTA_ENCRYPTION_KEY` are set and `CORS_ORIGINS` has no `*`.
 
 Production CORS default: `https://orquanta.com,https://orquanta-app.pages.dev`  
 Development CORS: `*`
@@ -278,13 +286,15 @@ Development CORS: `*`
 
 ## Auth System
 
-- **Algorithm:** PBKDF2-HMAC-SHA256, 260000 iterations, 16-byte random salt
-- **JWT:** HS256, 24-hour expiry (`exp` claim), `sub`=user_id, `email`, `role`
-- **Roles:** `user` (default), `admin` (set via DB UPDATE)
-- **Login rate limit:** 5 failures/60s → 429 soft block; 10 failures/300s → hard block
+- **Algorithm:** PBKDF2-HMAC-SHA256, 100,000 iterations (below current OWASP guidance; raising it needs a versioned hash migration), 16-byte random salt
+- **JWT (contract v2):** HS256 only, 15-minute access tokens (`JWT_ACCESS_EXPIRE_MINUTES`). `decode_token()` requires `sub, jti, exp, iat, iss=orquanta-v4, aud=orquanta-api, type=access, ver=2`; legacy tokens are rejected. Revocation: `POST /auth/logout` blacklists the `jti` in Redis; checks fail closed when Redis is down and retry after `REDIS_AUTH_RETRY_SECONDS`. WebSocket auth uses the same `decode_token` + `load_user_context`.
+- **Roles:** `user` (default), `admin` (set via DB UPDATE; startup seed only promotes `ADMIN_EMAIL` if it authenticates with `ADMIN_PASSWORD`)
+- **Login rate limit:** `v4/security/login_limiter.py` — per IP *and* per account; 5 failures/60s → 429, 10/300s → 5-min block. Client IP = direct peer; `X-Forwarded-For` honoured only from `TRUSTED_PROXY_CIDRS`.
 - **DB backend:** Neon PostgreSQL in production, SQLite fallback for local dev
-- **OAuth:** Google + GitHub PKCE-style flows in `v4/api/routers/oauth.py` — HMAC-signed state param, 5-min window, creates account on first login. Routes: `GET /auth/google/login`, `GET /auth/google/callback`, `GET /auth/github/login`, `GET /auth/github/callback`.
-- **API Keys:** `sk-orq-<prefix8>-<random24>` format, SHA-256 hashed in DB, shown once at creation. Max 10 keys/user. Auth middleware detects `sk-orq-` prefix and calls `lookup_api_key()` instead of JWT decode. Routes: `POST/GET /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}`.
+- **OAuth:** `v4/api/routers/oauth.py` — signed state bound to an HttpOnly nonce cookie, single-use; callback redirects to `/app?oauth_code=<one-time code>` and the SPA exchanges it via `POST /auth/oauth/exchange` (code bound to an HttpOnly cookie, 60 s TTL). The JWT never appears in a URL. Single-instance in-process store.
+- **API Keys:** `sk-orq-<prefix8>-<random24>` format, SHA-256 hashed in DB, shown once at creation. Max 10 keys/user. Rejected when the key is expired or the user is disabled. Scopes enforced: `read` = safe methods, `write` = all methods, `admin` also required for admin routes. The same key authenticates `/v1/chat/completions` (needs `write`). Routes: `POST/GET /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}`.
+- **Inference credentials:** caller's own newest active BYOK key per provider (org + user scoped) → else platform env key only if `INFERENCE_ALLOW_PLATFORM_CREDENTIALS=true` and within `INFERENCE_PLATFORM_ORG_BUDGET_USD`. BYOK lookup/decrypt failure is an error, never a silent fallback. `x_orquanta.credential_source` reports which was used.
+- **Outbound URLs:** user-supplied destinations (webhooks, Discord) go through `v4/security/safe_http.py` (DNS-resolved public-IP check, IP pinning, per-hop redirect revalidation).
 
 Auth middleware: `v4/api/middleware/auth.py`  
 - `get_current_user()` — FastAPI dependency, raises 401 if invalid token  

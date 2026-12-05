@@ -73,3 +73,8 @@ v4/frontend/node_modules/
 # OS
 .DS_Store
 desktop.ini
+
+# Local admin credential file (never commit)
+admin_password.local.txt
+*.local.txt
+C:\Users\91979\AppData\Local\Temp\kilo\rotate_admin.py

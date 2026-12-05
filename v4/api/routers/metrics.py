@@ -14,21 +14,43 @@ router = APIRouter(prefix="/api/v1/metrics", tags=["Metrics"])
 _tools = ToolRegistry()
 
 
-@router.get("", summary="Get platform-wide metrics")
+@router.get("")
+@router.get("/", summary="Get platform-wide metrics")
 async def get_platform_metrics(_: dict = Depends(get_current_user)) -> dict[str, Any]:
     """Return aggregated platform health and utilization metrics."""
+    import os
+    from ...execution.pipeline import get_pipeline, JobStatus
+
     scheduler = get_scheduler()
     governor = get_governor()
+    pipeline = get_pipeline()
     queue = scheduler.get_queue_status()
+    p_stats = pipeline.get_stats()
+    by_status = p_stats.get("by_status", {})
     spend = governor.get_spend_summary()
+
+    active_pipeline = sum(
+        by_status.get(s, 0)
+        for s in (JobStatus.QUEUED, JobStatus.PROVISIONING, JobStatus.BOOTING, JobStatus.RUNNING)
+    )
+    running_instances = sum(
+        by_status.get(s, 0)
+        for s in (JobStatus.PROVISIONING, JobStatus.BOOTING, JobStatus.RUNNING)
+    )
+    use_real_providers = os.getenv("USE_REAL_PROVIDERS", "false").lower() == "true"
+
     return {
-        "total_active_jobs": queue.get("total_jobs", 0),
-        "queued_jobs": queue.get("queued_jobs", 0),
+        "active_jobs": max(active_pipeline, queue.get("total_jobs", 0)),
+        "total_active_jobs": max(active_pipeline, queue.get("total_jobs", 0)),
+        "running_instances": running_instances,
+        "queued_jobs": max(by_status.get(JobStatus.QUEUED, 0), queue.get("queued_jobs", 0)),
         "active_bins": queue.get("active_bins", 0),
-        "jobs_by_status": queue.get("jobs_by_status", {}),
+        "jobs_by_status": by_status or queue.get("jobs_by_status", {}),
         "daily_spend_usd": spend["daily_spend_usd"],
+        "total_spend_usd": p_stats.get("total_cost_usd", spend["daily_spend_usd"]),
         "daily_budget_remaining_usd": spend["remaining_usd"],
-        "platform_utilization_pct": min(100.0, queue.get("total_jobs", 0) * 10),
+        "platform_utilization_pct": min(100.0, max(active_pipeline, queue.get("total_jobs", 0)) * 10),
+        "provider_mode": "real_providers" if use_real_providers else "offline_mock_or_local",
         "emergency_stop_active": governor.is_stopped,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }

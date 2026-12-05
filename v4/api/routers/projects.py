@@ -53,6 +53,7 @@ class ProjectResponse(BaseModel):
 
 
 @router.post("", response_model=ProjectResponse, status_code=201, summary="Create a project")
+@router.post("/", response_model=ProjectResponse, status_code=201, summary="Create a project")
 async def create_project_endpoint(
     body: ProjectCreateRequest,
     user: dict = Depends(get_current_user),
@@ -73,7 +74,8 @@ async def create_project_endpoint(
     return ProjectResponse(**project)
 
 
-@router.get("", response_model=list[ProjectResponse], summary="List projects")
+@router.get("")
+@router.get("/", response_model=list[ProjectResponse], summary="List projects")
 async def list_projects_endpoint(user: dict = Depends(get_current_user)):
     user_id = user["sub"]
     organization_id = user.get("org_id")

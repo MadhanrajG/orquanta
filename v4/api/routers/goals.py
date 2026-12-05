@@ -8,27 +8,28 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from ..middleware.auth import get_current_user
+from ..middleware.auth import get_current_user, require_admin
 from ..middleware.rate_limit import rate_limit_dependency
 from ..models.schemas import GoalSubmitRequest
-from ...agents.master_orchestrator import MasterOrchestrator
+from ...agents.master_orchestrator import MasterOrchestrator, get_orchestrator
 
 logger = logging.getLogger("orquanta.routers.goals")
 router = APIRouter(prefix="/api/v1/goals", tags=["Goals"])
 
-# Shared orchestrator instance (injected via app state in production)
-_orchestrator: MasterOrchestrator | None = None
-
-
-def get_orchestrator() -> MasterOrchestrator:
-    global _orchestrator
-    if _orchestrator is None:
-        _orchestrator = MasterOrchestrator()
-    return _orchestrator
-
 
 @router.post(
     "",
+    response_model=dict,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Submit a natural-language goal",
+    description=(
+        "Submit a natural-language goal to the MasterOrchestrator. "
+        "The orchestrator will decompose it into tasks and assign them to specialist agents. "
+        "Returns a goal_id for polling status."
+    ),
+)
+@router.post(
+    "/",
     response_model=dict,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Submit a natural-language goal",
@@ -45,12 +46,15 @@ async def submit_goal(
 ) -> dict[str, Any]:
     """Submit a natural-language goal for autonomous agent execution."""
     orchestrator = get_orchestrator()
-    
-    goal_id = await orchestrator.submit_goal(
-        raw_text=request.raw_text,
-        user_id=user["sub"],
-    )
-    
+    try:
+        goal_id = await orchestrator.submit_goal(
+            raw_text=request.raw_text,
+            user_id=user["sub"],
+            budget_usd=getattr(request, "budget_usd", None),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
     logger.info(f"Goal submitted: {goal_id} by user {user.get('email', '?')}")
     
     return {
@@ -85,8 +89,10 @@ async def get_goal(
     return goal
 
 
+@router.get("")
+@router.get("/")
 @router.get(
-    "",
+    "/",
     response_model=dict,
     summary="List all goals for current user",
 )
@@ -128,3 +134,70 @@ async def get_reasoning_log(
         "reasoning_steps": len(log),
         "log": log,
     }
+
+
+@router.get(
+    "/{goal_id}/trace",
+    response_model=dict,
+    summary="Get inspectable multi-agent execution trace for a goal",
+)
+async def get_execution_trace(
+    goal_id: str,
+    user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return every specialist agent invocation, inputs, outputs, timing, and effect on the resulting job."""
+    orchestrator = get_orchestrator()
+    goal = orchestrator.get_goal_status(goal_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
+    if user.get("role") != "admin" and goal.get("user_id") != user["sub"]:
+        raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
+    trace = goal.get("agent_trace") or []
+    return {
+        "goal_id": goal_id,
+        "status": goal.get("status"),
+        "approval_required": bool(goal.get("approval_required")),
+        "pending_approval": goal.get("pending_approval"),
+        "invocations": len(trace),
+        "agents_participated": list(dict.fromkeys(e.get("agent") for e in trace)),
+        "trace": trace,
+    }
+
+
+@router.post(
+    "/{goal_id}/approve",
+    response_model=dict,
+    summary="Approve an awaiting_approval goal (admin only)",
+)
+async def approve_goal(
+    goal_id: str,
+    admin: dict = Depends(require_admin),
+) -> dict[str, Any]:
+    """Human admin approval gate allowing a high-cost or policy-gated goal to proceed to job submission."""
+    orchestrator = get_orchestrator()
+    res = await orchestrator.approve_goal(goal_id, approver=admin.get("email", admin.get("sub", "admin")))
+    if res.get("error") == "goal_not_found":
+        raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
+    if res.get("error") == "not_awaiting_approval":
+        raise HTTPException(status_code=409, detail=f"Goal '{goal_id}' is in status '{res.get('status')}', not awaiting_approval.")
+    return res
+
+
+@router.post(
+    "/{goal_id}/reject",
+    response_model=dict,
+    summary="Reject an awaiting_approval goal (admin only)",
+)
+async def reject_goal(
+    goal_id: str,
+    reason: str = "Rejected by admin.",
+    admin: dict = Depends(require_admin),
+) -> dict[str, Any]:
+    """Permanently reject an awaiting_approval goal so no job is dispatched."""
+    orchestrator = get_orchestrator()
+    res = await orchestrator.reject_goal(goal_id, approver=admin.get("email", admin.get("sub", "admin")), reason=reason)
+    if res.get("error") == "goal_not_found":
+        raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
+    if res.get("error") == "not_awaiting_approval":
+        raise HTTPException(status_code=409, detail=f"Goal '{goal_id}' is in status '{res.get('status')}', not awaiting_approval.")
+    return res

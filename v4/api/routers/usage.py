@@ -67,6 +67,7 @@ class UsageRecordCreateRequest(BaseModel):
 
 
 @router.post("", response_model=UsageRecordResponse, status_code=201, summary="Record usage")
+@router.post("/", response_model=UsageRecordResponse, status_code=201, summary="Record usage")
 async def create_usage_record_endpoint(
     body: UsageRecordCreateRequest,
     user: dict = Depends(get_current_user),
@@ -112,7 +113,8 @@ def _scoped_org_id(user: dict, requested_org_id: str | None) -> str | None:
     return caller_org
 
 
-@router.get("", response_model=list[UsageRecordResponse], summary="List usage records")
+@router.get("")
+@router.get("/", response_model=list[UsageRecordResponse], summary="List usage records")
 async def list_usage_endpoint(
     user: dict = Depends(get_current_user),
     organization_id: str | None = Query(None, description="Filter by organization"),

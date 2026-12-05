@@ -273,7 +273,7 @@ class Job(Base):
     required_vram_gb = Column(Integer)
     max_cost_usd = Column(Numeric(12, 4))
     max_runtime_minutes = Column(Integer)
-    priority_score = Column(Numeric(5, 4), nullable=False, default=0.5)
+    priority_score = Column(Numeric(5, 4), nullable=False, default=0.5, server_default="0.5")
     status = Column(String(50), nullable=False, default="queued")
     exit_code = Column(Integer)
     cost_incurred_usd = Column(Numeric(12, 6), nullable=False, default=0)

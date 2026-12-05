@@ -27,17 +27,26 @@ services:
     environment:
       - PORT=8000
       - ENV=production
+      - RUN_MIGRATIONS=true
+      - ORQUANTA_LOCAL_IN_MEMORY_REVOCATION=false
+      - CELERY_ENABLED=true
+      - REQUIRE_DURABLE_QUEUE=true
+      - ANONYMIZED_TELEMETRY=False
       - CORS_ORIGINS=https://orquanta.com,https://www.orquanta.com
       - DATABASE_URL=postgresql+asyncpg://orquanta:${POSTGRES_PASSWORD}@postgres:5432/orquanta
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8200
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       chromadb:
         condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -57,7 +66,7 @@ services:
     environment:
       POSTGRES_DB: orquanta
       POSTGRES_USER: orquanta
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_in_prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (no default — use a strong secret)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -76,16 +85,70 @@ services:
       - CHROMA_SERVER_HOST=0.0.0.0
       - CHROMA_SERVER_HTTP_PORT=8200
       - ALLOW_RESET=false
+      - ANONYMIZED_TELEMETRY=False
     ports:
-      - "8200:8200"
+      - "127.0.0.1:8200:8200"
 
-  # ── Redis (Celery broker + cache) ─────────────────────────────────────────
+  # ── Redis (Celery broker + cache + JWT revocation) ─────────────────────────
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Celery Worker (async GPU jobs + periodic ops queue) ────────────────────
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: orquanta/app:latest
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      - PORT=8000
+      - ENV=production
+      - RUN_MIGRATIONS=false
+      - CELERY_ENABLED=true
+      - REQUIRE_DURABLE_QUEUE=true
+      - ANONYMIZED_TELEMETRY=False
+      - DATABASE_URL=postgresql+asyncpg://orquanta:${POSTGRES_PASSWORD}@postgres:5432/orquanta
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+    command: celery -A v4.execution.celery_app worker --loglevel=info --concurrency=4 -Q orquanta.jobs,orquanta.ops
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  # ── Celery Beat (reconciler, health checks, outbox flush) ──────────────────
+  celery_beat:
+    image: orquanta/app:latest
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    environment:
+      - ENV=production
+      - RUN_MIGRATIONS=false
+      - CELERY_ENABLED=true
+      - REQUIRE_DURABLE_QUEUE=true
+      - ANONYMIZED_TELEMETRY=False
+      - DATABASE_URL=postgresql+asyncpg://orquanta:${POSTGRES_PASSWORD}@postgres:5432/orquanta
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+    command: celery -A v4.execution.celery_app beat --loglevel=info
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:

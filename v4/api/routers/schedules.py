@@ -29,14 +29,33 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..middleware.auth import get_current_user
+from ...database.persistence import (
+    create_schedule_record,
+    delete_schedule_record,
+    get_schedule_record,
+    list_enabled_due_candidates,
+    list_schedule_records,
+    list_schedule_runs,
+    record_schedule_run,
+    update_schedule_record,
+    update_schedule_run_status,
+)
 
 logger = logging.getLogger("orquanta.scheduler.cron")
 
 router = APIRouter(prefix="/api/v1/schedules", tags=["schedules"])
 
-# --- In-memory store (replace with DB in production) -------------------------
-_schedules: dict[str, dict] = {}   # id -> schedule record
-_runs: dict[str, list] = {}        # schedule_id -> run history
+
+def _owns_schedule(sched: dict | None, user: dict) -> bool:
+    if not sched:
+        return False
+    if sched.get("user_id") != user.get("sub"):
+        return False
+    s_org = sched.get("organization_id")
+    u_org = user.get("org_id")
+    if s_org and u_org and s_org != u_org:
+        return False
+    return True
 
 
 # --- Schemas -----------------------------------------------------------------
@@ -88,6 +107,7 @@ CurrentUser = Annotated[dict, Depends(get_current_user)]
 # --- Routes ------------------------------------------------------------------
 
 @router.post("", response_model=ScheduleOut, status_code=201)
+@router.post("/", response_model=ScheduleOut, status_code=201)
 async def create_schedule(body: ScheduleCreate, user: CurrentUser):
     """Create a new recurring GPU job schedule."""
     _validate_cron(body.cron_expr)
@@ -96,6 +116,7 @@ async def create_schedule(body: ScheduleCreate, user: CurrentUser):
     record = {
         "id": sid,
         "user_id": user["sub"],
+        "organization_id": user.get("org_id"),
         "goal": body.goal,
         "cron_expr": body.cron_expr,
         "budget_usd": body.budget_usd,
@@ -105,60 +126,60 @@ async def create_schedule(body: ScheduleCreate, user: CurrentUser):
         "enabled": body.enabled,
         "notify_channels": body.notify_channels,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "next_run": _next_run_iso(body.cron_expr),
+        "next_run": _next_run_iso(body.cron_expr) if body.enabled else None,
         "last_run": None,
         "run_count": 0,
         "last_status": None,
     }
-    _schedules[sid] = record
-    _runs[sid] = []
+    persisted = create_schedule_record(record)
     logger.info(f"[CronScheduler] Created {sid}: '{body.goal[:40]}...' @ '{body.cron_expr}'")
-    return _to_out(record)
+    return _to_out(persisted)
 
 
-@router.get("", response_model=list[ScheduleOut])
+@router.get("")
+@router.get("/", response_model=list[ScheduleOut])
 async def list_schedules(user: CurrentUser):
     """List all schedules for the current user."""
-    return [_to_out(s) for s in _schedules.values() if s["user_id"] == user["sub"]]
+    items = list_schedule_records(user["sub"], organization_id=user.get("org_id"))
+    return [_to_out(s) for s in items]
 
 
 @router.put("/{schedule_id}", response_model=ScheduleOut)
 async def update_schedule(schedule_id: str, body: ScheduleUpdate, user: CurrentUser):
     """Update or pause/resume a schedule."""
-    sched = _schedules.get(schedule_id)
-    if not sched or sched["user_id"] != user["sub"]:
+    sched = get_schedule_record(schedule_id)
+    if not _owns_schedule(sched, user):
         raise HTTPException(status_code=404, detail="Schedule not found")
 
     updates = body.model_dump(exclude_none=True)
     if "cron_expr" in updates:
         _validate_cron(updates["cron_expr"])
 
-    sched.update(updates)
+    effective_cron = updates.get("cron_expr", sched["cron_expr"])
+    effective_enabled = updates.get("enabled", sched["enabled"])
+    if "cron_expr" in updates or "enabled" in updates:
+        updates["next_run"] = _next_run_iso(effective_cron) if effective_enabled else None
 
-    # Recalculate next run if cron changed or re-enabled
-    if "cron_expr" in updates or (updates.get("enabled") is True):
-        sched["next_run"] = _next_run_iso(sched["cron_expr"]) if sched["enabled"] else None
-
-    return _to_out(sched)
+    updated = update_schedule_record(schedule_id, updates)
+    return _to_out(updated or sched)
 
 
 @router.delete("/{schedule_id}", status_code=204)
 async def delete_schedule(schedule_id: str, user: CurrentUser):
     """Delete a schedule permanently."""
-    sched = _schedules.get(schedule_id)
-    if not sched or sched["user_id"] != user["sub"]:
+    sched = get_schedule_record(schedule_id)
+    if not _owns_schedule(sched, user):
         raise HTTPException(status_code=404, detail="Schedule not found")
-    _schedules.pop(schedule_id)
-    _runs.pop(schedule_id, None)
+    delete_schedule_record(schedule_id)
 
 
 @router.get("/{schedule_id}/runs")
 async def get_runs(schedule_id: str, user: CurrentUser):
     """Get run history for a schedule."""
-    sched = _schedules.get(schedule_id)
-    if not sched or sched["user_id"] != user["sub"]:
+    sched = get_schedule_record(schedule_id)
+    if not _owns_schedule(sched, user):
         raise HTTPException(status_code=404, detail="Schedule not found")
-    return _runs.get(schedule_id, [])[-50:]
+    return list_schedule_runs(schedule_id, limit=50)
 
 
 # --- Background CronScheduler ------------------------------------------------
@@ -190,8 +211,8 @@ class CronScheduler:
     async def _tick_once(self) -> None:
         now = datetime.now(timezone.utc)
         due = [
-            s for s in _schedules.values()
-            if s["enabled"] and s.get("next_run") and _is_due(s["next_run"], now)
+            s for s in list_enabled_due_candidates()
+            if s.get("enabled") and s.get("next_run") and _is_due(s["next_run"], now)
         ]
         for sched in due:
             await self._fire_schedule(sched, now)
@@ -199,25 +220,37 @@ class CronScheduler:
     async def _fire_schedule(self, sched: dict, fired_at: datetime) -> None:
         import secrets as _sec
         job_id = f"job-{_sec.token_hex(6)}"
+        run_id = _sec.token_hex(6)
         run_record = {
-            "run_id": _sec.token_hex(6),
+            "run_id": run_id,
             "job_id": job_id,
+            "goal_id": None,
             "fired_at": fired_at.isoformat(),
             "goal": sched["goal"][:80],
             "status": "triggered",
         }
-        _runs.setdefault(sched["id"], []).append(run_record)
-        if len(_runs[sched["id"]]) > 100:
-            _runs[sched["id"]] = _runs[sched["id"]][-100:]
+        try:
+            record_schedule_run(sched["id"], run_record)
+        except Exception as exc:
+            logger.warning(f"[CronScheduler] Failed to persist run record: {exc}")
 
-        sched["last_run"] = fired_at.isoformat()
-        sched["run_count"] = sched.get("run_count", 0) + 1
-        sched["last_status"] = "triggered"
-        sched["next_run"] = _next_run_iso(sched["cron_expr"])
+        next_run = _next_run_iso(sched["cron_expr"])
+        try:
+            update_schedule_record(
+                sched["id"],
+                {
+                    "last_run": fired_at.isoformat(),
+                    "run_count": sched.get("run_count", 0) + 1,
+                    "last_status": "triggered",
+                    "next_run": next_run,
+                },
+            )
+        except Exception as exc:
+            logger.warning(f"[CronScheduler] Failed to update schedule state: {exc}")
 
         logger.info(
             f"[CronScheduler] Fired '{sched['goal'][:40]}...' "
-            f"(job_id={job_id}, next={sched['next_run']})"
+            f"(job_id={job_id}, next={next_run})"
         )
 
         # Submit goal to the orchestrator
@@ -226,15 +259,18 @@ class CronScheduler:
             real_goal_id = await _get_orch().submit_goal(
                 raw_text=sched["goal"],
                 user_id=sched["user_id"],
+                budget_usd=sched.get("budget_usd"),
             )
-            run_record["goal_id"] = real_goal_id
-            run_record["status"] = "submitted"
-            sched["last_status"] = "submitted"
+            update_schedule_run_status(run_id, "submitted", goal_id=real_goal_id)
+            update_schedule_record(sched["id"], {"last_status": "submitted"})
             logger.info(f"[CronScheduler] Goal submitted: {real_goal_id}")
         except Exception as exc:
             logger.error(f"[CronScheduler] Goal submission failed: {exc}")
-            run_record["status"] = "failed"
-            sched["last_status"] = "failed"
+            try:
+                update_schedule_run_status(run_id, "failed")
+                update_schedule_record(sched["id"], {"last_status": "failed"})
+            except Exception:
+                pass
 
         # Fire notifications
         await self._notify(sched, job_id)

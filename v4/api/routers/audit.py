@@ -8,23 +8,32 @@ from ...agents.safety_governor import get_governor
 router = APIRouter(prefix="/api/v1/audit", tags=["Audit"])
 
 
-@router.get("", summary="Get audit log (paginated)")
+@router.get("")
+@router.get("/", summary="Get audit log (paginated)")
 async def get_audit_log(
     agent: str | None = Query(None, description="Filter by agent name"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    _: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Return the full audit trail of all agent decisions and actions.
-    
-    Every action taken by any agent  -  from provisioning instances to
-    sending alerts  -  is logged here with its reasoning and outcome.
+    """Return the audit trail of agent decisions and actions, scoped by tenant.
+
+    Non-admin callers only receive audit entries belonging to their organization
+    (plus untagged system-level entries). Admins see platform-wide entries.
     """
     governor = get_governor()
-    entries = governor.get_audit_log(agent_filter=agent, limit=limit, offset=offset)
+    is_admin = user.get("role") in ("admin", "superadmin")
+    org_scope = None if is_admin else (user.get("org_id") or user.get("sub"))
+    all_scoped = governor.get_audit_log(
+        agent_filter=agent,
+        limit=len(governor._audit_log) + 1,
+        offset=0,
+        organization_id=org_scope,
+    )
+    entries = all_scoped[offset : offset + limit]
     return {
         "entries": entries,
-        "total": len(governor._audit_log),
+        "total": len(all_scoped),
         "offset": offset,
         "limit": limit,
         "filtered_by_agent": agent,

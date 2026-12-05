@@ -55,9 +55,11 @@ class GpuListing:
     ram_gb:         int
     price_per_hr:   float       # $/hr
     region:         str
-    availability:   str         # "available" | "limited" | "unavailable"
+    availability:   str         # "available" | "limited" | "unavailable" | "reference_only"
     spot:           bool        # True = interruptible
     tags:           list[str]   # ["NVLink", "InfiniBand", "PCIe"]
+    is_live:        bool = True
+    data_source:    str = "live_api"
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -73,7 +75,8 @@ class GpuListing:
 async def _fetch_lambda(client: httpx.AsyncClient) -> list[GpuListing]:
     key = os.getenv("LAMBDA_LABS_API_KEY", "")
     if not key:
-        logger.debug("[Pricing/Lambda] No API key  -  using public catalog fallback")
+        logger.debug("[Pricing/Lambda] No API key  -  using reference catalog fallback")
+        _provider_health["lambda"] = "unconfigured"
         return _lambda_fallback()
 
     try:
@@ -131,14 +134,14 @@ async def _fetch_lambda(client: httpx.AsyncClient) -> list[GpuListing]:
 
 
 def _lambda_fallback() -> list[GpuListing]:
-    """Known Lambda Labs prices as of March 2026  -  used when API key not set."""
+    """Reference Lambda Labs catalog prices — shown only as unverified reference when API key is unset."""
     return [
-        GpuListing("lambda","Lambda Labs","gpu_1x_a10","A10 24GB",1,24,30,200,0.75,"us-texas-1","available",False,["on-demand"]),
-        GpuListing("lambda","Lambda Labs","gpu_1x_a100","A100 80GB",1,80,30,200,1.99,"us-texas-1","available",False,["on-demand"]),
-        GpuListing("lambda","Lambda Labs","gpu_1x_h100_pcie","H100 PCIe 80GB",1,80,30,200,2.99,"us-east-1","available",False,["on-demand"]),
-        GpuListing("lambda","Lambda Labs","gpu_1x_h100_sxm5","H100 SXM5 80GB",1,80,26,200,3.29,"us-midwest-1","limited",False,["SXM","NVLink"]),
-        GpuListing("lambda","Lambda Labs","gpu_8x_a100","8x A100 80GB",8,80,124,1800,14.32,"us-texas-1","available",False,["NVLink","InfiniBand"]),
-        GpuListing("lambda","Lambda Labs","gpu_8x_h100_sxm5","8x H100 SXM5",8,80,208,1800,24.80,"us-midwest-1","limited",False,["SXM","NVLink","InfiniBand"]),
+        GpuListing("lambda","Lambda Labs","gpu_1x_a10","A10 24GB",1,24,30,200,0.75,"us-texas-1","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("lambda","Lambda Labs","gpu_1x_a100","A100 80GB",1,80,30,200,1.99,"us-texas-1","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("lambda","Lambda Labs","gpu_1x_h100_pcie","H100 PCIe 80GB",1,80,30,200,2.99,"us-east-1","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("lambda","Lambda Labs","gpu_1x_h100_sxm5","H100 SXM5 80GB",1,80,26,200,3.29,"us-midwest-1","reference_only",False,["SXM","NVLink","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("lambda","Lambda Labs","gpu_8x_a100","8x A100 80GB",8,80,124,1800,14.32,"us-texas-1","reference_only",False,["NVLink","InfiniBand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("lambda","Lambda Labs","gpu_8x_h100_sxm5","8x H100 SXM5",8,80,208,1800,24.80,"us-midwest-1","reference_only",False,["SXM","NVLink","InfiniBand","reference"],is_live=False,data_source="reference_catalog"),
     ]
 
 
@@ -206,11 +209,11 @@ async def _fetch_runpod(client: httpx.AsyncClient) -> list[GpuListing]:
 
 def _runpod_fallback() -> list[GpuListing]:
     return [
-        GpuListing("runpod","RunPod","RTX_3090","RTX 3090 24GB",1,24,16,62,0.29,"global","available",True,["spot","community"]),
-        GpuListing("runpod","RunPod","RTX_4090","RTX 4090 24GB",1,24,16,62,0.44,"global","available",True,["spot","community"]),
-        GpuListing("runpod","RunPod","A100_80GB_PCIe","A100 80GB PCIe",1,80,12,188,1.64,"global","available",True,["spot"]),
-        GpuListing("runpod","RunPod","A100_80GB_SXM","A100 80GB SXM",1,80,12,188,2.19,"global","available",False,["on-demand","secure"]),
-        GpuListing("runpod","RunPod","H100_80GB_SXM","H100 SXM 80GB",1,80,16,251,2.59,"global","available",False,["on-demand","secure"]),
+        GpuListing("runpod","RunPod","RTX_3090","RTX 3090 24GB",1,24,16,62,0.29,"global","reference_only",True,["spot","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("runpod","RunPod","RTX_4090","RTX 4090 24GB",1,24,16,62,0.44,"global","reference_only",True,["spot","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("runpod","RunPod","A100_80GB_PCIe","A100 80GB PCIe",1,80,12,188,1.64,"global","reference_only",True,["spot","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("runpod","RunPod","A100_80GB_SXM","A100 80GB SXM",1,80,12,188,2.19,"global","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("runpod","RunPod","H100_80GB_SXM","H100 SXM 80GB",1,80,16,251,2.59,"global","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
     ]
 
 
@@ -265,20 +268,20 @@ async def _fetch_vastai(client: httpx.AsyncClient) -> list[GpuListing]:
 
 def _vastai_fallback() -> list[GpuListing]:
     return [
-        GpuListing("vastai","Vast.ai","v_4090_1","RTX 4090 24GB",1,24,8,32,0.38,"US","available",False,["on-demand"]),
-        GpuListing("vastai","Vast.ai","v_a100_1","A100 80GB",1,80,16,128,1.45,"EU","available",False,["on-demand"]),
-        GpuListing("vastai","Vast.ai","v_h100_1","H100 80GB",1,80,20,256,2.35,"US","available",False,["on-demand"]),
+        GpuListing("vastai","Vast.ai","v_4090_1","RTX 4090 24GB",1,24,8,32,0.38,"US","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("vastai","Vast.ai","v_a100_1","A100 80GB",1,80,16,128,1.45,"EU","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("vastai","Vast.ai","v_h100_1","H100 80GB",1,80,20,256,2.35,"US","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
     ]
 
 
 # --- AWS spot pricing stub ----------------------------------------------------
 
 def _aws_spot_fallback() -> list[GpuListing]:
-    """AWS on-demand prices for reference / comparison."""
+    """AWS on-demand prices for reference / comparison only (not live inventory)."""
     return [
-        GpuListing("aws","AWS (on-demand)","p3.2xlarge","V100 16GB",1,16,8,61,3.06,"us-east-1","available",False,["on-demand","reference"]),
-        GpuListing("aws","AWS (on-demand)","p4d.24xlarge","8x A100 40GB",8,40,96,1152,32.77,"us-east-1","available",False,["on-demand","reference"]),
-        GpuListing("aws","AWS (on-demand)","p5.48xlarge","8x H100 80GB",8,80,192,2048,98.32,"us-east-1","limited",False,["on-demand","reference"]),
+        GpuListing("aws","AWS (on-demand)","p3.2xlarge","V100 16GB",1,16,8,61,3.06,"us-east-1","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("aws","AWS (on-demand)","p4d.24xlarge","8x A100 40GB",8,40,96,1152,32.77,"us-east-1","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
+        GpuListing("aws","AWS (on-demand)","p5.48xlarge","8x H100 80GB",8,80,192,2048,98.32,"us-east-1","reference_only",False,["on-demand","reference"],is_live=False,data_source="reference_catalog"),
     ]
 
 
@@ -319,7 +322,6 @@ async def _get_listings() -> list[dict]:
 
 # --- Routes -------------------------------------------------------------------
 
-@router.get("")
 @router.get("/")
 async def get_pricing(
     gpu_type:  str | None = Query(None, description="Filter by GPU model keyword, e.g. 'a100', 'h100', '4090'"),
@@ -345,11 +347,16 @@ async def get_pricing(
     if provider:
         listings = [l for l in listings if l["provider"] == provider.lower()]
 
+    live_count = sum(1 for l in listings if l.get("is_live"))
+    ref_count = len(listings) - live_count
     return JSONResponse({
         "updated_at":        datetime.fromtimestamp(_cache_ts, tz=timezone.utc).isoformat() if _cache_ts else None,
         "cache_age_sec":     round(time.time() - _cache_ts, 1),
         "providers_polled":  list({l["provider"] for l in listings}),
         "total_listings":    len(listings),
+        "live_listings_count": live_count,
+        "reference_listings_count": ref_count,
+        "has_live_pricing":  live_count > 0,
         "listings":          listings[:limit],
         "orquanta_tip":      "Submit a goal at /api/v1/goals  -  OrQuanta picks the cheapest available GPU automatically.",
     })
@@ -395,13 +402,13 @@ async def get_pricing_summary():
 
 @router.get("/providers")
 async def get_provider_health():
-    """Which providers are live, degraded, or using cached fallback data."""
+    """Which providers are live, unconfigured, degraded, or using reference fallback data."""
     return JSONResponse({
         "providers": {
-            "lambda":  {"name": "Lambda Labs",  "status": _provider_health.get("lambda",  "fallback"), "api_key_set": bool(os.getenv("LAMBDA_LABS_API_KEY"))},
-            "runpod":  {"name": "RunPod",        "status": _provider_health.get("runpod",  "unknown"), "api_key_set": True,  "note": "Public GraphQL, no key needed"},
-            "vastai":  {"name": "Vast.ai",       "status": _provider_health.get("vastai",  "unknown"), "api_key_set": True,  "note": "Public API, no key needed"},
-            "aws":     {"name": "AWS (reference)","status": "fallback",                                 "api_key_set": False, "note": "On-demand prices for comparison only"},
+            "lambda":  {"name": "Lambda Labs",  "status": _provider_health.get("lambda",  "unconfigured" if not os.getenv("LAMBDA_LABS_API_KEY") else "unknown"), "api_key_set": bool(os.getenv("LAMBDA_LABS_API_KEY"))},
+            "runpod":  {"name": "RunPod",        "status": _provider_health.get("runpod",  "unknown"), "api_key_set": bool(os.getenv("RUNPOD_API_KEY")), "public_catalog": True, "note": "Public GraphQL pricing (API key needed to provision)"},
+            "vastai":  {"name": "Vast.ai",       "status": _provider_health.get("vastai",  "unknown"), "api_key_set": bool(os.getenv("VASTAI_API_KEY")), "public_catalog": True, "note": "Public catalog API"},
+            "aws":     {"name": "AWS (reference)","status": "fallback",                                 "api_key_set": bool(os.getenv("AWS_ACCESS_KEY_ID")), "note": "On-demand reference prices for comparison only"},
         },
         "cache_ttl_sec": _CACHE_TTL,
         "last_refresh":  datetime.fromtimestamp(_cache_ts, tz=timezone.utc).isoformat() if _cache_ts else None,

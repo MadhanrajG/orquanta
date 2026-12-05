@@ -28,6 +28,21 @@ from v4.providers.base_provider import GPUInstance, SpotPrice
 from v4.providers.provider_router import ProviderRouter
 
 
+# ---------------------------------------------------------------------------
+# Redis blacklist mocking for tests
+#
+# Production auth remains fail-closed: when Redis is unavailable, tokens
+# carrying a jti are rejected with 401.  In the test environment there is no
+# live Redis, so we inject a fake blacklist client that always reports
+# "not revoked".  This keeps the production code path intact while allowing
+# authenticated request tests to run.
+# ---------------------------------------------------------------------------
+
+from v4.tests.test_helpers import mock_redis_blacklist, patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("mock_redis_blacklist", "patch_all_db_modules")
+
+
 # ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="module")

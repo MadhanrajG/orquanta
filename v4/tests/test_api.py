@@ -7,7 +7,12 @@ import pytest
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
+from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
+
+from v4.tests.test_helpers import mock_redis_blacklist, patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("mock_redis_blacklist", "patch_all_db_modules")
 
 
 @pytest.fixture(scope="module")
@@ -168,8 +173,15 @@ def test_list_agents(client, auth_headers):
     assert "emergency_stop_active" in data
 
 def test_emergency_stop_requires_admin(client, auth_headers):
-    res = client.post("/api/v1/agents/emergency-stop?reason=Test", headers=auth_headers)
-    assert res.status_code == 200 or res.status_code == 403
+    from v4.agents.safety_governor import get_governor
+    gov = get_governor()
+    try:
+        res = client.post("/api/v1/agents/emergency-stop?reason=Test", headers=auth_headers)
+        assert res.status_code == 200 or res.status_code == 403
+    finally:
+        # Reset process-wide singleton so subsequent test modules do not see a leaked stop state.
+        gov._emergency_stop = False
+        gov._stop_reason = ""
 
 
 # ─── Metrics ───────────────────────────────────────────────────────────────

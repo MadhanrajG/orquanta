@@ -52,6 +52,7 @@ class ConversationResponse(BaseModel):
 
 
 @router.post("", response_model=ConversationResponse, status_code=201, summary="Create a conversation")
+@router.post("/", response_model=ConversationResponse, status_code=201, summary="Create a conversation")
 async def create_conversation_endpoint(
     body: ConversationCreateRequest,
     user: dict = Depends(get_current_user),
@@ -72,7 +73,8 @@ async def create_conversation_endpoint(
     return ConversationResponse(**conversation)
 
 
-@router.get("", response_model=list[ConversationResponse], summary="List conversations for a project")
+@router.get("")
+@router.get("/", response_model=list[ConversationResponse], summary="List conversations for a project")
 async def list_conversations_endpoint(
     project_id: str,
     user: dict = Depends(get_current_user),

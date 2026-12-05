@@ -4,16 +4,16 @@
 # that exceed free-tier RAM limits. Add them back when moving to paid infra.
 
 # ─── Core Framework ───────────────────────────────────────────────────────────
-fastapi==0.115.6
+fastapi==0.163.2
 uvicorn[standard]==0.32.1
-python-multipart==0.0.19
-starlette==0.41.3
+python-multipart==0.0.31
+starlette==1.3.1
 
 # ─── Authentication / Security ────────────────────────────────────────────────
-python-jose[cryptography]==3.3.0
+PyJWT==2.15.0                 # Canonical JWT library (auth.py imports jwt); python-jose 3.6.0 does not exist and jose is unused
+cryptography==50.0.0          # BYOK Fernet encryption
 passlib[bcrypt]==1.7.4
 bcrypt==4.1.3
-authlib==1.3.2
 itsdangerous==2.2.0
 
 # ─── Database ─────────────────────────────────────────────────────────────────
@@ -64,9 +64,12 @@ pydantic==2.10.4
 pydantic-settings==2.7.0
 email-validator==2.2.0
 
+# ─── Caching / Queues ─────────────────────────────────────────────────────────
+redis==5.2.1
+celery[redis]==5.4.0
+
 # ─── Utilities ────────────────────────────────────────────────────────────────
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 tenacity==9.0.0
 click==8.1.8
 numpy==1.26.4
-redis==5.2.1

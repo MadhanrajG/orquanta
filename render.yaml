@@ -7,7 +7,7 @@ services:
     # Use 'free' for initial smoke-test, upgrade before sharing with testers.
     plan: starter
     region: singapore
-    healthCheckPath: /health
+    healthCheckPath: /api/health
     # Docker build args — bake production URLs into the React bundle at build time
     dockerBuildArgs:
       - key: VITE_API_BASE_URL
@@ -31,6 +31,8 @@ services:
         value: mock
       - key: USE_REAL_PROVIDERS
         value: "false"
+      - key: USE_REAL_INFERENCE
+        value: "false"
       - key: TURBOQUANT_ENABLED
         value: "false"
       - key: APP_URL
@@ -43,12 +45,21 @@ services:
         fromDatabase:
           name: orquanta-db
           property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: orquanta-redis
+          property: connectionString
       - key: SECRET_KEY
         generateValue: true
       - key: JWT_SECRET_KEY
         generateValue: true
+      - key: API_KEY_SALT
+        generateValue: true
       - key: AUDIT_HMAC_KEY
         generateValue: true
+      - key: ORQUANTA_ENCRYPTION_KEY
+        sync: false   # Set valid 44-char Fernet key manually in Render dashboard
       - key: ADMIN_PASSWORD
         sync: false   # Set manually in Render dashboard
       - key: OPENAI_API_KEY
@@ -57,6 +68,12 @@ services:
         sync: false   # Optional – enables Claude reasoning
       - key: SENTRY_DSN
         sync: false   # Optional – error tracking
+
+  - type: redis
+    name: orquanta-redis
+    plan: free
+    region: singapore
+    ipAllowList: []
 
 databases:
   - name: orquanta-db
