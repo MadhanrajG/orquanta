@@ -1740,10 +1740,13 @@ _DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
 _DIST_DIR = os.path.abspath(_DIST_DIR)
 
 if os.path.isdir(_DIST_DIR):
-    # Serve static assets (JS/CSS chunks Vite generates into dist/assets/)
+    # Serve static assets (JS/CSS chunks Vite generates into dist/assets/).
+    # Mount at both /assets (root hosting) and /app/assets (production /app/ base,
+    # matching the Cloudflare Worker which serves the SPA under /app/).
     _assets_dir = os.path.join(_DIST_DIR, "assets")
     if os.path.isdir(_assets_dir):
         app.mount("/assets", StaticFiles(directory=_assets_dir), name="react-assets")
+        app.mount("/app/assets", StaticFiles(directory=_assets_dir), name="react-assets-app")
 
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)

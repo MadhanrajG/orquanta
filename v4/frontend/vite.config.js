@@ -3,7 +3,10 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 export default defineConfig({
-    base: '/',
+    // Production serves the SPA under /app/ (Cloudflare Pages via Worker, which
+    // strips the /app prefix before proxying to Pages). Default '/app/' matches
+    // that contract; override with VITE_BASE for other mounts.
+    base: process.env.VITE_BASE || '/app/',
     plugins: [react()],
     css: {
         postcss: './postcss.config.js',

@@ -714,7 +714,7 @@ export default function App() {
     return (
         <ErrorBoundary>
             <AuthProvider>
-                <BrowserRouter basename="/">
+                <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'}>
                     <Routes>
                         {/* Public routes - no auth required */}
                         <Route path="/" element={

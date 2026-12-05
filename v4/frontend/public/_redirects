@@ -1,6 +1,5 @@
-# Cloudflare Pages SPA routing
-# All /app/* routes → React SPA (client-side router handles them)
-/app/*  /app/index.html  200
-
-# Root redirect → app
-/  /app/  302
+# Cloudflare Pages SPA routing.
+# The edge Worker strips the /app prefix before proxying to Pages, so Pages
+# receives root-relative paths (/ , /assets/*, /dashboard, ...). Serve the SPA
+# index.html for any non-asset path so client-side routing handles deep links.
+/*  /index.html  200
