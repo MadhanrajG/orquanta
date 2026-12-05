@@ -139,7 +139,7 @@ class ProviderWizard:
                         "title": "Enter Your Credentials",
                         "description": "Paste your Access Key ID and Secret Access Key below.",
                         "form_fields": [
-                            {"name": "aws_access_key_id", "label": "Access Key ID", "placeholder": "AKIAIOSFODNN7EXAMPLE", "type": "text"},
+                            {"name": "aws_access_key_id", "label": "Access Key ID", "placeholder": "your-aws-access-key-id", "type": "text"},
                             {"name": "aws_secret_access_key", "label": "Secret Access Key", "placeholder": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "type": "password"},
                             {"name": "aws_default_region", "label": "Primary Region", "placeholder": "us-east-1", "type": "text"},
                         ],
