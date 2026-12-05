@@ -14,7 +14,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request, status, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,7 +25,7 @@ from .prometheus_metrics import PrometheusMiddleware, get_metrics_response
 
 from .routers import goals, jobs, agents, metrics, audit
 from .routers.admin import router as admin_router
-from .routers.billing import router as billing_router
+from .routers.billing import router as billing_router, webhook_router as stripe_webhook_router
 from .routers.webhooks import router as webhooks_router
 from .routers.schedules import router as schedules_router, get_cron_scheduler
 from .routers.pricing import router as pricing_router
@@ -35,11 +35,24 @@ from .routers.nemoclaw import router as nemoclaw_router
 from .routers.uix import router as uix_router
 from .routers.oauth import router as oauth_router
 from .routers.api_keys import router as api_keys_router
+from .routers.byok import router as byok_router
+from .routers.rag import router as rag_router
+from .routers.projects import router as projects_router
+from .routers.conversations import router as conversations_router
+from .routers.messages import router as messages_router
+from .routers.usage import router as usage_router
+from .routers.assistant import router as assistant_router
+from .routers.system import router as system_router
+from .routers.provider_health import router as provider_health_router
 from .websocket.agent_stream import router as ws_router
-from .middleware.auth import authenticate_user, create_access_token, register_user, get_current_user
+from .middleware.auth import (
+    authenticate_user, create_access_token, register_user, get_current_user,
+    decode_token, revoke_access_token,
+)
 from .models.schemas import (
     HealthResponse, LoginRequest, RegisterRequest, TokenResponse
 )
+from ..database.workspace_persistence import ensure_workspace_tables
 
 # Demo mode - check both env var names for compatibility
 _DEMO_MODE = (
@@ -100,6 +113,13 @@ async def lifespan(_app: FastAPI):
     try:
         from ..startup_validator import validate_env
         env_report = validate_env(strict=False)
+        if os.getenv("ENV", "production") in ("production", "staging"):
+            from ..startup_validator import require_production_config
+            problems = require_production_config()
+            if problems:
+                for p in problems:
+                    logger.critical(f"[startup] {p}")
+                raise SystemExit("Refusing to start: production configuration is incomplete.")
         logger.info(
             f"Env validated: {env_report['configured']} vars set | "
             f"providers={'real' if env_report['has_real_providers'] else 'mock'} | "
@@ -110,6 +130,33 @@ async def lifespan(_app: FastAPI):
     except Exception as exc:
         logger.warning(f"Env validation error (non-fatal): {exc}")
 
+    # Ensure local SQLite dev schema exists via Alembic when ENV=development (never runs on PG)
+    try:
+        from .middleware.auth import _get_db, _USE_PG, _DB_FILE
+        _env_name = (os.getenv("ENV") or os.getenv("ORQUANTA_ENV") or "production").lower()
+        if not _USE_PG and _env_name in ("development", "dev", "local") and _DB_FILE:
+            _conn = _get_db()
+            try:
+                _has_users = _conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
+                ).fetchone()
+            finally:
+                _conn.close()
+            if not _has_users:
+                from alembic.config import Config as _AlembicCfg
+                from alembic import command as _alembic_cmd
+                _root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+                _ini = os.path.join(_root, "alembic.ini")
+                if os.path.isfile(_ini):
+                    _cfg = _AlembicCfg(_ini)
+                    _cfg.set_main_option("script_location", os.path.join(_root, "v4", "alembic"))
+                    _cfg.set_main_option("prepend_sys_path", _root)
+                    _cfg.set_main_option("sqlalchemy.url", f"sqlite:///{_DB_FILE}")
+                    _alembic_cmd.upgrade(_cfg, "head")
+                    logger.info(f"[Database] Initialized local SQLite schema via Alembic at {_DB_FILE}")
+    except Exception as _exc:
+        logger.warning(f"[Database] Local SQLite auto-migration skipped: {_exc}")
+
     # Ensure goals + jobs tables exist and restore persisted state
     try:
         from ..database.persistence import ensure_tables, load_all_goals, load_all_jobs
@@ -119,6 +166,43 @@ async def lifespan(_app: FastAPI):
     except Exception as _exc:
         logger.warning(f"[Persistence] Startup load failed (non-fatal): {_exc}")
         _persisted_goals, _persisted_jobs = [], []
+
+    # Ensure Phase 1 workspace tables exist (projects, conversations, messages, usage_records)
+    try:
+        ensure_workspace_tables()
+    except Exception as _exc:
+        logger.warning(f"[WorkspacePersistence] Startup table creation failed (non-fatal): {_exc}")
+
+    # Restore persisted virtual inference API keys (budgets/revocations survive restarts)
+    try:
+        from ..inference import gateway_db
+        from ..inference.gateway import restore_virtual_keys
+        gateway_db.ensure_table()
+        _restored_keys = restore_virtual_keys()
+        if _restored_keys:
+            logger.info(f"[Gateway] Restored {_restored_keys} virtual API key(s) from DB.")
+    except Exception as _exc:
+        logger.warning(f"[Gateway] Virtual key restore skipped (non-fatal): {_exc}")
+
+    # Restore persisted GPU deployment records so restarts never orphan GPU instances
+    try:
+        from ..inference import deployment_store
+        from ..inference.vllm_adapter import restore_from_store
+        deployment_store.ensure_table()
+        _restored_deps = restore_from_store()
+        if _restored_deps:
+            logger.info(f"[Deploy] Restored {_restored_deps} deployment record(s) from DB.")
+    except Exception as _exc:
+        logger.warning(f"[Deploy] Deployment restore skipped (non-fatal): {_exc}")
+
+    # Reconcile restored deployments against real provider state (orphan GPU prevention)
+    try:
+        import asyncio as _asyncio_deploy
+        from ..inference.deployment_reconciler import reconcile_deployments
+        _asyncio_deploy.create_task(reconcile_deployments())
+        logger.info("[Deploy] Orphan-reconcile scheduled (background, non-blocking).")
+    except Exception as _exc:
+        logger.warning(f"[Deploy] Orphan reconcile scheduling skipped (non-fatal): {_exc}")
 
     # Start MasterOrchestrator  -  wrapped so a DB/import error never blocks startup
     try:
@@ -235,7 +319,17 @@ async def lifespan(_app: FastAPI):
             register_user(email=_admin_email, password=_admin_password, name="OrQuanta Admin")
             logger.info(f"Admin user '{_admin_email}' created.")
         except Exception:
-            pass  # Already exists  -  fine
+            pass  # Already exists  -  verified below
+        # Only promote an account that proves it is the operator's: registration
+        # has no email verification, so someone could have registered
+        # ADMIN_EMAIL first. Promoting without this check would grant admin to
+        # the attacker's account.
+        if not authenticate_user(_admin_email, _admin_password):
+            logger.error(
+                "ADMIN_EMAIL account exists but does not authenticate with ADMIN_PASSWORD; "
+                "refusing to grant the admin role. Investigate this account."
+            )
+            return
         try:
             _ph = "%s" if _USE_PG else "?"
             _conn = _get_db()
@@ -302,6 +396,11 @@ async def lifespan(_app: FastAPI):
             await _agent.stop()
         except Exception:
             pass
+    try:
+        from ..database.pg_pool import close_all_pools
+        close_all_pools()
+    except Exception:
+        pass
     logger.info("Shutdown complete.")
 
 
@@ -409,7 +508,7 @@ app.add_middleware(PrometheusMiddleware)
 
 # ── Phase 5A: OpenTelemetry unified telemetry ─────────────────────────────────
 try:
-    from observability.telemetry import setup_telemetry as _setup_otel, install_trace_log_filter
+    from v4.observability.telemetry import setup_telemetry as _setup_otel, install_trace_log_filter
     _setup_otel(app=app)
     install_trace_log_filter("orquanta")
 except Exception as _e:
@@ -817,7 +916,7 @@ async def register(req: RegisterRequest):
     """Create a new OrQuanta user account."""
     try:
         user = register_user(email=req.email, password=req.password, name=req.name)
-        token = create_access_token(user["id"], user["email"], user["role"])
+        token = create_access_token(user["id"], user["email"], user["role"], user.get("organization_id"))
         return JSONResponse(status_code=201, content={
             "user_id": user["id"],
             "email": user["email"],
@@ -828,53 +927,18 @@ async def register(req: RegisterRequest):
         return JSONResponse(status_code=400, content={"error": str(e)})
 
 
-# Per-IP sliding-window rate limiter for /auth/login
-# Tracks FAILED attempts only  -  successful logins don't count toward the limit.
-# Limits: 5 failures/60s triggers soft block; 10 failures/300s triggers hard block.
-_login_failures: defaultdict[str, deque] = defaultdict(deque)
-_LOGIN_SOFT_LIMIT = 5    # failures before 429 (60-second window)
-_LOGIN_HARD_LIMIT = 10   # failures before extended block (300-second window)
-_LOGIN_SOFT_WINDOW = 60.0
-_LOGIN_HARD_WINDOW = 300.0
-
-
-def _login_rate_check(ip: str) -> tuple[bool, int]:
-    """Returns (allowed, retry_after_seconds). Checks only failed-attempt history."""
-    now = time.monotonic()
-    bucket = _login_failures[ip]
-
-    # Purge hard-window entries older than 5 minutes
-    while bucket and bucket[0] < now - _LOGIN_HARD_WINDOW:
-        bucket.popleft()
-
-    recent_count = len(bucket)  # failures in last 5 min
-    soft_count = sum(1 for t in bucket if t > now - _LOGIN_SOFT_WINDOW)  # in last 60s
-
-    if recent_count >= _LOGIN_HARD_LIMIT:
-        return False, 300  # 5-minute block
-    if soft_count >= _LOGIN_SOFT_LIMIT:
-        return False, 60   # 1-minute block
-    return True, 0
-
-
-def _record_login_failure(ip: str) -> None:
-    """Record a failed login attempt for this IP."""
-    _login_failures[ip].append(time.monotonic())
-
-
-def _clear_login_failures(ip: str) -> None:
-    """Clear failure history on successful login (reset the count)."""
-    _login_failures[ip].clear()
+# Login rate limiting lives in v4/security/login_limiter.py (trusted-proxy aware, per IP + per account).
 
 
 @app.post("/auth/login", tags=["Auth"], response_model=TokenResponse, summary="Login")
 async def login(req: LoginRequest, request: Request):
     """Authenticate and receive a JWT access token."""
-    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-          or (request.client.host if request.client else "unknown"))
+    from ..security.login_limiter import client_ip, login_limiter
+    ip = client_ip(request.client.host if request.client else None,
+                   request.headers.get("x-forwarded-for"))
 
-    allowed, retry_after = _login_rate_check(ip)
-    if not allowed:
+    retry_after = login_limiter.check(ip, req.email)
+    if retry_after:
         return JSONResponse(
             status_code=429,
             content={
@@ -886,15 +950,33 @@ async def login(req: LoginRequest, request: Request):
 
     user = authenticate_user(req.email, req.password)
     if not user:
-        _record_login_failure(ip)   # only count failures toward the limit
+        login_limiter.record_failure(ip, req.email)   # only failures count
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
             content={"error": "Invalid email or password."},
         )
 
-    _clear_login_failures(ip)       # successful login -> reset failure counter
-    token = create_access_token(user["id"], user["email"], user["role"])
-    return TokenResponse(access_token=token, expires_in=86400)
+    login_limiter.record_success(ip, req.email)
+    from .middleware.auth import JWT_ACCESS_EXPIRE_MINUTES
+    token = create_access_token(user["id"], user["email"], user["role"], user.get("organization_id"))
+    return TokenResponse(access_token=token, expires_in=JWT_ACCESS_EXPIRE_MINUTES * 60)
+
+
+from fastapi.security import HTTPBearer as _HTTPBearer, HTTPAuthorizationCredentials
+_logout_bearer = _HTTPBearer(auto_error=False)
+
+
+@app.post("/auth/logout", tags=["Auth"], summary="Revoke the current access token")
+async def logout(credentials: HTTPAuthorizationCredentials | None = Depends(_logout_bearer)):
+    """Blacklist the presented access token (jti) until it expires.
+
+    Returns 503 if the revocation store is unavailable so a client never
+    believes a still-valid token was revoked.
+    """
+    if not credentials or credentials.credentials.startswith("sk-orq-"):
+        return JSONResponse(status_code=400, content={"error": "A bearer access token is required."})
+    revoke_access_token(decode_token(credentials.credentials))
+    return {"success": True}
 
 
 # --- Change Password endpoint (used by Settings -> Security tab) -----------
@@ -911,7 +993,7 @@ async def change_password(
     current_user: dict = Depends(get_current_user),
 ):
     """Validate current password and update to new password."""
-    from .middleware.auth import _get_db, hash_password, authenticate_user as _auth
+    from .middleware.auth import _get_db, make_password_hash, authenticate_user as _auth
     # Verify current password
     user = _auth(current_user["email"], req.current_password)
     if not user:
@@ -926,23 +1008,22 @@ async def change_password(
         )
     import secrets as _sec
     from .middleware.auth import _ph as _placeholder, _USE_PG
-    new_salt = _sec.token_hex(8)
-    new_hash = hash_password(req.new_password, new_salt)
+    new_hash = make_password_hash(req.new_password)
     ph = _placeholder()
     conn = _get_db()
     try:
         if _USE_PG:
             cur = conn.cursor()
             cur.execute(
-                f"UPDATE users SET hashed_pw = {ph}, salt = {ph} WHERE email = {ph}",
-                (new_hash, new_salt, current_user["email"].lower()),
+                f"UPDATE users SET hashed_password = {ph} WHERE email = {ph}",
+                (new_hash, current_user["email"].lower()),
             )
             conn.commit()
             cur.close()
         else:
             conn.execute(
-                f"UPDATE users SET hashed_pw = {ph}, salt = {ph} WHERE email = {ph}",
-                (new_hash, new_salt, current_user["email"].lower()),
+                f"UPDATE users SET hashed_password = {ph} WHERE email = {ph}",
+                (new_hash, current_user["email"].lower()),
             )
             conn.commit()
     finally:
@@ -985,6 +1066,73 @@ async def update_profile(
         conn.close()
     return {"success": True, "full_name": req.full_name}
 
+
+_USER_NOTIFICATION_PREFS: dict[str, dict[str, bool]] = {}
+_DEFAULT_NOTIFICATION_PREFS: dict[str, bool] = {
+    "job_complete": True,
+    "cost_threshold": True,
+    "agent_failure": True,
+    "weekly_summary": True,
+}
+
+
+class _NotificationPrefsRequest(_BaseModel):
+    preferences: dict[str, bool]
+
+
+@app.get("/api/v1/auth/me", tags=["Auth"], summary="Get authenticated user profile")
+async def get_me(current_user: dict = Depends(get_current_user)):
+    """Return authenticated user metadata from database + JWT context."""
+    from .middleware.auth import _get_db, _ph as _placeholder, _USE_PG
+    ph = _placeholder()
+    conn = _get_db()
+    row = None
+    try:
+        sql = f"SELECT id, email, name, role, organization_id FROM users WHERE email = {ph}"
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(sql, (current_user["email"].lower(),))
+            row = cur.fetchone()
+            cur.close()
+        else:
+            row = conn.execute(sql, (current_user["email"].lower(),)).fetchone()
+    finally:
+        conn.close()
+    if row:
+        d = dict(row)
+        return {
+            "id": d.get("id"),
+            "email": d.get("email"),
+            "name": d.get("name") or "",
+            "role": d.get("role", "member"),
+            "organization_id": d.get("organization_id"),
+        }
+    return {
+        "id": current_user.get("sub"),
+        "email": current_user.get("email"),
+        "name": "",
+        "role": current_user.get("role", "member"),
+        "organization_id": current_user.get("org_id"),
+    }
+
+
+@app.get("/api/v1/auth/notifications", tags=["Auth"], summary="Get notification preferences")
+async def get_notifications(current_user: dict = Depends(get_current_user)):
+    uid = current_user.get("sub", "")
+    prefs = _USER_NOTIFICATION_PREFS.get(uid, dict(_DEFAULT_NOTIFICATION_PREFS))
+    return {"preferences": prefs}
+
+
+@app.post("/api/v1/auth/notifications", tags=["Auth"], summary="Save notification preferences")
+async def save_notifications(
+    req: _NotificationPrefsRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    uid = current_user.get("sub", "")
+    merged = {**_DEFAULT_NOTIFICATION_PREFS, **{k: bool(v) for k, v in req.preferences.items()}}
+    _USER_NOTIFICATION_PREFS[uid] = merged
+    return {"success": True, "preferences": merged}
+
 # --- Forgot / Reset password (unauthenticated) --------------------------------
 
 class _ForgotPasswordRequest(_BaseModel):
@@ -998,6 +1146,7 @@ class _ResetPasswordRequest(_BaseModel):
 async def forgot_password(req: _ForgotPasswordRequest):
     """Accept an email, generate a time-limited reset token (1 h JWT), log it, optionally send SMTP."""
     from .middleware.auth import _get_db, _USE_PG, _ph, JWT_SECRET, JWT_ALGORITHM
+    import jwt
     import secrets as _sec
 
     ph = _ph()
@@ -1005,11 +1154,11 @@ async def forgot_password(req: _ForgotPasswordRequest):
     try:
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute(f"SELECT id FROM users WHERE email = {ph}", (req.email.lower(),))
+            cur.execute(f"SELECT id, hashed_password FROM users WHERE email = {ph}", (req.email.lower(),))
             row = cur.fetchone()
             cur.close()
         else:
-            row = conn.execute(f"SELECT id FROM users WHERE email = {ph}", (req.email.lower(),)).fetchone()
+            row = conn.execute(f"SELECT id, hashed_password FROM users WHERE email = {ph}", (req.email.lower(),)).fetchone()
     finally:
         conn.close()
 
@@ -1017,8 +1166,14 @@ async def forgot_password(req: _ForgotPasswordRequest):
         payload = {
             "sub": req.email.lower(),
             "type": "reset",
+            "iss": "orquanta-v4",
+            "aud": _RESET_AUDIENCE,
+            "iat": datetime.now(timezone.utc),
             "exp": datetime.now(timezone.utc) + timedelta(hours=1),
             "jti": _sec.token_hex(16),
+            # Single-use: bound to the current password hash, so the token is
+            # dead as soon as the password changes.
+            "pwf": _password_fingerprint(row["hashed_password"]),
         }
         reset_token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
         frontend_url = os.getenv("FRONTEND_URL", "https://orquanta.com")
@@ -1060,17 +1215,31 @@ async def forgot_password(req: _ForgotPasswordRequest):
     return {"success": True, "message": "If that email is registered, a reset link has been sent."}
 
 
+_RESET_AUDIENCE = "orquanta-password-reset"
+
+
+def _password_fingerprint(hashed_password: str | None) -> str:
+    import hashlib as _hl
+    return _hl.sha256((hashed_password or "").encode()).hexdigest()[:32]
+
+
 @app.post("/auth/reset-password", tags=["Auth"], summary="Complete password reset with token")
 async def reset_password_endpoint(req: _ResetPasswordRequest):
     """Verify the reset JWT and update the user password."""
-    from .middleware.auth import _get_db, _USE_PG, _ph, JWT_SECRET, JWT_ALGORITHM, hash_password
-    import secrets as _sec
+    from .middleware.auth import _get_db, _USE_PG, _ph, JWT_SECRET, JWT_ALGORITHM, make_password_hash
+    import jwt
+    import hmac as _hmac
+    from fastapi import HTTPException
 
     if len(req.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
 
     try:
-        payload = jwt.decode(req.token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(
+            req.token, JWT_SECRET, algorithms=[JWT_ALGORITHM],
+            audience=_RESET_AUDIENCE, issuer="orquanta-v4",
+            options={"require": ["exp", "iat", "sub", "jti", "aud", "iss"]},
+        )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=400, detail="Reset link has expired. Please request a new one.")
     except jwt.PyJWTError:
@@ -1084,31 +1253,35 @@ async def reset_password_endpoint(req: _ResetPasswordRequest):
         raise HTTPException(status_code=400, detail="Malformed token.")
 
     ph = _ph()
-    new_salt = _sec.token_hex(8)
-    new_hash = hash_password(req.new_password, new_salt)
+    new_hash = make_password_hash(req.new_password)
     conn = _get_db()
     try:
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute(
-                f"UPDATE users SET hashed_pw = {ph}, salt = {ph} WHERE email = {ph}",
-                (new_hash, new_salt, email.lower()),
-            )
+            cur.execute(f"SELECT hashed_password FROM users WHERE email = {ph}", (email.lower(),))
+            row = cur.fetchone()
+        else:
+            row = conn.execute(f"SELECT hashed_password FROM users WHERE email = {ph}", (email.lower(),)).fetchone()
+        if not row or not _hmac.compare_digest(
+            str(payload.get("pwf", "")), _password_fingerprint(row["hashed_password"])
+        ):
+            raise HTTPException(status_code=400, detail="Reset link is invalid or has already been used.")
+        # Compare-and-swap on the old hash so two concurrent uses cannot both succeed.
+        sql = f"UPDATE users SET hashed_password = {ph} WHERE email = {ph} AND hashed_password = {ph}"
+        params = (new_hash, email.lower(), row["hashed_password"])
+        if _USE_PG:
+            cur.execute(sql, params)
             conn.commit()
             affected = cur.rowcount
             cur.close()
         else:
-            conn.execute(
-                f"UPDATE users SET hashed_pw = {ph}, salt = {ph} WHERE email = {ph}",
-                (new_hash, new_salt, email.lower()),
-            )
+            affected = conn.execute(sql, params).rowcount
             conn.commit()
-            affected = conn.total_changes
     finally:
         conn.close()
 
     if affected == 0:
-        raise HTTPException(status_code=404, detail="Account not found.")
+        raise HTTPException(status_code=400, detail="Reset link is invalid or has already been used.")
 
     logger.info(f"[PASSWORD RESET] Password reset complete for: {email}")
     return {"success": True, "message": "Password updated successfully. You can now sign in."}
@@ -1127,11 +1300,78 @@ async def prometheus_metrics():
 
 
 def _build_health_data() -> dict:
-    """Compute health data dict (shared between JSON + HTML endpoints)."""
+    """Compute genuine health data distinguishing app, DB, Redis, Celery, local model, and providers."""
     from .websocket.agent_stream import manager as _ws_manager
+    from ..system.capabilities import (
+        probe_dependencies_fast,
+        _probe_ollama,
+        _probe_local_openai_server,
+        _probe_local_gpu,
+    )
+
     uptime = round(time.monotonic() - _APP_START_TIME, 1)
+    deps = probe_dependencies_fast()
+    ollama = _probe_ollama(timeout_s=0.3)
+    local_openai = _probe_local_openai_server(timeout_s=0.3)
+    gpu_hw = _probe_local_gpu()
+
+    local_hf_count = 0
+    local_onnx_count = 0
+    try:
+        from ..inference.local_hf_adapter import discover_local_hf_models, discover_local_onnx_embeddings
+        local_hf_count = sum(1 for m in discover_local_hf_models() if m.get("weights_present"))
+        local_onnx_count = len(discover_local_onnx_embeddings())
+    except Exception:
+        pass
+
+    local_model_healthy = bool(ollama.get("model_count", 0) > 0 or len(local_openai.get("models", [])) > 0)
+    use_real_providers = os.getenv("USE_REAL_PROVIDERS", "false").lower() == "true"
+    has_cloud_key = any(
+        bool(os.getenv(k, "").strip())
+        for k in ("RUNPOD_API_KEY", "LAMBDA_LABS_API_KEY", "COREWEAVE_API_KEY", "AWS_ACCESS_KEY_ID", "AZURE_SUBSCRIPTION_ID")
+    )
+
+    degraded: list[str] = []
+    if not deps["database"]["healthy"]:
+        degraded.append("database_unavailable")
+    if not deps["redis"]["healthy"]:
+        degraded.append("redis_unavailable")
+    if not deps["celery"]["healthy"]:
+        degraded.append("celery_unavailable")
+    if not local_model_healthy:
+        degraded.append("local_model_unavailable")
+    if not (use_real_providers and has_cloud_key):
+        degraded.append("external_gpu_providers_unconfigured_or_mock")
+
+    is_prod = os.getenv("ENV", "development").lower() == "production"
+    infra_healthy = bool(deps["database"]["healthy"] and (deps["redis"]["healthy"] if is_prod else True))
+    app_healthy = bool(deps["database"]["healthy"])
+
     return {
-        "status": "healthy",
+        "status": "healthy" if (app_healthy and infra_healthy) else "degraded",
+        "application_healthy": app_healthy,
+        "infrastructure_healthy": bool(deps["database"]["healthy"] and deps["redis"]["healthy"]),
+        "dependencies": {
+            "database": deps["database"],
+            "redis": deps["redis"],
+            "celery": deps["celery"],
+            "local_model": {
+                "healthy": local_model_healthy,
+                "ollama_reachable": ollama.get("reachable", False),
+                "ollama_models": ollama.get("model_count", 0),
+                "local_hf_task_models": local_hf_count,
+                "local_onnx_embeddings": local_onnx_count,
+                "cuda_gpu_available": gpu_hw.get("cuda_execution_ready", False),
+                "cuda_execution_ready": gpu_hw.get("cuda_execution_ready", False),
+                "nvidia_driver_detected": gpu_hw.get("nvidia_driver_detected", False),
+            },
+            "external_providers": {
+                "healthy": bool(use_real_providers and has_cloud_key),
+                "real_mode_enabled": use_real_providers,
+                "credentials_configured": has_cloud_key,
+            },
+        },
+        "degraded_features": degraded,
         "version": VERSION,
         "uptime_seconds": uptime,
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1142,11 +1382,17 @@ def _build_health_data() -> dict:
         "active_websocket_connections": _ws_manager.client_count,
         "components": {
             "api": "ok",
+            "database": f"ok ({deps['database']['backend']})" if deps["database"]["healthy"] else "error",
+            "redis": "ok" if deps["redis"]["healthy"] else "unavailable",
+            "celery": "ok" if deps["celery"]["healthy"] else deps["celery"]["status"],
+            "local_model": "ok" if local_model_healthy else "unavailable",
             "orchestrator": "ok",
             "scheduler": "ok",
             "healing": "ok",
             "cost_optimizer": "ok",
             "forecast": "ok",
+            "inference": "local" if local_model_healthy else ("real" if os.getenv("USE_REAL_INFERENCE", "false").lower() == "true" else "unavailable_or_mock"),
+            "gpu_providers": "real" if (use_real_providers and has_cloud_key) else "mock_or_unconfigured",
         },
     }
 
@@ -1295,28 +1541,7 @@ async def health_page(request: Request):
     return HTMLResponse(content=html, status_code=200)
 
 
-@app.get("/api/health", tags=["System"], summary="Health check (JSON)")
-async def health_json():
-    """System health check with operational metrics - no auth required. Returns JSON."""
-    return _build_health_data()
 
-
-@app.get("/", include_in_schema=False)
-async def root():
-    """Redirect visitors to the main web app."""
-    return RedirectResponse(url="/app", status_code=302)
-
-
-@app.get("/register", include_in_schema=False)
-async def register_shortcut():
-    """Convenience redirect: /register -> /app (React handles registration)."""
-    return RedirectResponse(url="/app", status_code=302)
-
-
-@app.get("/signup", include_in_schema=False)
-async def signup_shortcut():
-    """Convenience redirect: /signup -> /app (React handles registration)."""
-    return RedirectResponse(url="/app", status_code=302)
 
 
 @app.get("/api", tags=["System"], summary="API info")
@@ -1341,6 +1566,7 @@ app.include_router(metrics.router)
 app.include_router(audit.router)
 app.include_router(admin_router)
 app.include_router(billing_router)   # /api/v1/billing - Stripe + subscriptions
+app.include_router(stripe_webhook_router)  # /api/v1/webhooks/stripe - Stripe webhook
 app.include_router(webhooks_router)  # /api/v1/webhooks - outbound + inbound webhooks (OpenClaw)
 app.include_router(schedules_router) # /api/v1/schedules - cron-based recurring GPU jobs
 app.include_router(free_tier_router)
@@ -1350,6 +1576,8 @@ app.include_router(nemoclaw_router) # /api/v1/nemoclaw -- NemoClaw cognitive lay
 app.include_router(uix_router)      # /api/v1/uix -- UIXAgent autonomous UI/UX diagnostics
 app.include_router(oauth_router)    # /auth/google + /auth/github -- OAuth2 SSO
 app.include_router(api_keys_router) # /api/v1/api-keys -- programmatic access keys
+app.include_router(byok_router)     # /api/v1/byok -- customer-owned provider credentials (BYOK)
+app.include_router(rag_router)      # /api/v1/rag -- document ingestion + RAG Q&A (Phase 6)
 # ── Phase 3: Inference Platform ──────────────────────────────────────────────
 try:
     from .routers.inference import v1_router as _v1_router, hub_router as _hub_router, deploy_router as _deploy_router
@@ -1397,7 +1625,20 @@ except Exception as _e:
     import logging as _l
     _l.getLogger("orquanta.main").warning(f"[Phase6] Marketplace router not loaded: {_e}")
 
+# ── Phase 1: AI Studio Workspace ─────────────────────────────────────────────
+try:
+    app.include_router(projects_router)      # /api/v1/projects
+    app.include_router(conversations_router) # /api/v1/conversations
+    app.include_router(messages_router)      # /api/v1/messages
+    app.include_router(usage_router)         # /api/v1/usage
+    import logging as _log; _log.getLogger("orquanta.main").info("[Phase1] AI Studio workspace routers registered.")
+except Exception as _e:
+    import logging as _l; _l.getLogger("orquanta.main").warning(f"[Phase1] Workspace routers not loaded: {_e}")
+
 app.include_router(ws_router)
+app.include_router(assistant_router)
+app.include_router(system_router)
+app.include_router(provider_health_router)
 
 # Demo router - always included; active only when DEMO_MODE=true
 try:
@@ -1407,53 +1648,29 @@ except Exception:
     pass  # demo package optional
 
 
-# Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ Serve built React frontend Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬
-
-# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix
-_DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
-_DIST_DIR = os.path.abspath(_DIST_DIR)
-
-if os.path.isdir(_DIST_DIR):
-    # Serve static assets (JS/CSS chunks Vite generates into dist/assets/)
-    _assets_dir = os.path.join(_DIST_DIR, "assets")
-    if os.path.isdir(_assets_dir):
-        app.mount("/app/assets", StaticFiles(directory=_assets_dir), name="react-assets")
-
-    @app.get("/app", include_in_schema=False)
-    @app.get("/app/{path:path}", include_in_schema=False)
-    async def serve_react_app(_path: str = ""):
-        """Serve the React SPA - index.html handles all client-side routes."""
-        return FileResponse(os.path.join(_DIST_DIR, "index.html"))
-else:
-    # Frontend not built - tell developers clearly
-    @app.get("/app", include_in_schema=False)
-    @app.get("/app/{path:path}", include_in_schema=False)
-    async def react_not_built(_path: str = ""):
-        return HTMLResponse(
-            content="<h2>Frontend not built. Run <code>npm run build</code> inside v4/frontend/.</h2>",
-            status_code=503,
-        )
-
-
-# Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ Providers endpoint (public - no auth required) Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬
+# Providers endpoint (public - no auth required)Providers endpoint (public - no auth required) Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬
 
 @app.get("/providers/prices", tags=["Providers"], summary="Live GPU spot prices")
 async def provider_prices(gpu_type: str = "A100"):
-    """Compare spot prices across all 5 providers. No auth required."""
-    from ..providers.provider_router import get_router
+    """Compare spot prices across configured providers. Marks mock/reference pricing honestly."""
+    from ..providers.provider_router import get_router, _use_real_providers
     router_obj = get_router()
+    is_real = _use_real_providers()
     prices = await router_obj.compare_prices(gpu_type)
     if not prices:
-        return {"prices": {}, "recommended": None}
+        return {"gpu_type": gpu_type, "prices": [], "recommended": None, "is_live": is_real, "mode": "real" if is_real else "mock"}
     best = prices[0]
     return {
         "gpu_type": gpu_type,
+        "is_live": is_real,
+        "mode": "real" if is_real else "mock",
         "prices": [
             {
                 "provider": p.provider,
                 "region": p.region,
                 "price_usd_hr": p.current_price_usd_hr,
-                "availability": p.availability,
+                "availability": p.availability if is_real else "mock_simulated",
+                "is_live": is_real,
                 "interruption_rate_pct": getattr(p, "interruption_rate_pct", 0),
             }
             for p in prices
@@ -1513,6 +1730,46 @@ async def readiness_check():
 
 
 # Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ Entry point Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬
+
+
+
+# Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ # Serve built React frontend ─────────────────────────────────────────────────
+
+# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix
+_DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
+_DIST_DIR = os.path.abspath(_DIST_DIR)
+
+if os.path.isdir(_DIST_DIR):
+    # Serve static assets (JS/CSS chunks Vite generates into dist/assets/)
+    _assets_dir = os.path.join(_DIST_DIR, "assets")
+    if os.path.isdir(_assets_dir):
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="react-assets")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/{path:path}", include_in_schema=False)
+    async def serve_react_app(_path: str = ""):
+        """Serve the React SPA - index.html handles all client-side routes."""
+        # Don't serve React for API routes
+        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Not found")
+        return FileResponse(os.path.join(_DIST_DIR, "index.html"))
+else:
+    # Frontend not built - tell developers clearly
+    @app.get("/", include_in_schema=False)
+    @app.get("/{path:path}", include_in_schema=False)
+    async def react_not_built(_path: str = ""):
+        # Don't serve React for API routes
+        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Not found")
+        return HTMLResponse(
+            content="<h2>Frontend not built. Run <code>npm run build</code> inside v4/frontend/.</h2>",
+            status_code=503,
+        )
+
+
+
 
 if __name__ == "__main__":
     import uvicorn

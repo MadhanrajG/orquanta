@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
 import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,7 +22,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from v4.api.main import app
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+
 from v4.providers.base_provider import GPUInstance, SpotPrice
 from v4.providers.provider_router import ProviderRouter
 
@@ -29,6 +32,8 @@ from v4.providers.provider_router import ProviderRouter
 
 @pytest.fixture(scope="module")
 def client():
+    # Import app after session-scoped test_database fixture has set up the DB
+    from v4.api.main import app
     with TestClient(app) as c:
         yield c
 

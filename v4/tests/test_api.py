@@ -8,12 +8,11 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from fastapi.testclient import TestClient
-from v4.api.main import app
-from v4.api.middleware.auth import register_user, authenticate_user, create_access_token
 
 
 @pytest.fixture(scope="module")
 def client():
+    from v4.api.main import app
     with TestClient(app) as c:
         yield c
 
@@ -21,12 +20,12 @@ def client():
 @pytest.fixture(scope="module")
 def admin_token():
     """Register a test user (idempotent) and return an admin JWT for testing."""
+    from v4.api.middleware.auth import register_user, authenticate_user, create_access_token, _get_db
     try:
         register_user("test@orquanta.com", "testpass123", "Test User")
     except ValueError:
         pass  # Already registered — fine
     # Promote to admin directly in SQLite for testing
-    from v4.api.middleware.auth import _get_db
     conn = _get_db()
     conn.execute("UPDATE users SET role = 'admin' WHERE email = ?", ("test@orquanta.com",))
     conn.commit()
@@ -45,7 +44,7 @@ def auth_headers(admin_token):
 # ─── Health ────────────────────────────────────────────────────────────────
 
 def test_health_check(client):
-    res = client.get("/health")
+    res = client.get("/health", headers={"Accept": "application/json"})
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "healthy"
@@ -208,8 +207,12 @@ def test_create_api_key(client, auth_headers):
     assert res.status_code == 201
     data = res.json()
     assert data["key"].startswith("sk-orq-")
-    assert "key_id" in data
+    assert "id" in data  # canonical schema uses 'id' (UUID)
     assert data["name"] == "ci-test-key"
+    assert "scopes" in data
+    assert data["scopes"] == ["read"]  # default scopes
+    assert "expires_at" in data
+    assert "created_at" in data
 
 
 def test_list_api_keys(client, auth_headers):
@@ -218,6 +221,13 @@ def test_list_api_keys(client, auth_headers):
     keys = res.json()
     assert isinstance(keys, list)
     assert any(k["name"] == "ci-test-key" for k in keys)
+    # Verify canonical schema fields
+    for k in keys:
+        assert "id" in k
+        assert "key_prefix" in k
+        assert "created_at" in k
+        assert "scopes" in k
+        assert "is_active" in k
 
 
 def test_api_key_auth_works(client, auth_headers):
@@ -230,7 +240,7 @@ def test_api_key_auth_works(client, auth_headers):
 
 def test_revoke_api_key(client, auth_headers):
     create = client.post("/api/v1/api-keys", json={"name": "to-revoke"}, headers=auth_headers)
-    key_id = create.json()["key_id"]
+    key_id = create.json()["id"]  # canonical schema uses 'id'
     res = client.delete(f"/api/v1/api-keys/{key_id}", headers=auth_headers)
     assert res.status_code == 204
 
@@ -238,7 +248,7 @@ def test_revoke_api_key(client, auth_headers):
 def test_revoked_key_rejected(client, auth_headers):
     create = client.post("/api/v1/api-keys", json={"name": "revoke-then-use"}, headers=auth_headers)
     data = create.json()
-    raw_key, key_id = data["key"], data["key_id"]
+    raw_key, key_id = data["key"], data["id"]  # canonical schema uses 'id'
     client.delete(f"/api/v1/api-keys/{key_id}", headers=auth_headers)
     res = client.get("/api/v1/jobs", headers={"Authorization": f"Bearer {raw_key}"})
     assert res.status_code == 401

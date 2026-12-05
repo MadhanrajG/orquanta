@@ -174,8 +174,9 @@ class TestHealingAgent:
         result = await self.agent.start_monitoring("job-001", "inst-001")
         assert result["status"] == "already_monitoring"
 
-    def test_stop_monitoring(self):
-        asyncio.get_event_loop().run_until_complete(self.agent.start_monitoring("job-002", "inst-002"))
+    @pytest.mark.asyncio
+    async def test_stop_monitoring(self):
+        await self.agent.start_monitoring("job-002", "inst-002")
         self.agent.stop_monitoring("job-002")
         assert "job-002" not in self.agent._monitored
 
@@ -192,9 +193,10 @@ class TestHealingAgent:
         assert stats["mean"] == pytest.approx(79.0, abs=0.1)
         assert stats["std"] > 0
 
-    def test_get_all_health(self):
-        asyncio.get_event_loop().run_until_complete(self.agent.start_monitoring("j1", "i1"))
-        asyncio.get_event_loop().run_until_complete(self.agent.start_monitoring("j2", "i2"))
+    @pytest.mark.asyncio
+    async def test_get_all_health(self):
+        await self.agent.start_monitoring("j1", "i1")
+        await self.agent.start_monitoring("j2", "i2")
         all_health = self.agent.get_all_health()
         assert len(all_health) == 2
 
