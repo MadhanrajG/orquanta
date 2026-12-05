@@ -134,7 +134,7 @@ def upgrade() -> None:
     sa.Column('priority_score', sa.Numeric(precision=5, scale=4), nullable=False, server_default=sa.text("0.5")),
     sa.Column('status', sa.String(length=50), nullable=False),
     sa.Column('exit_code', sa.Integer(), nullable=True),
-    sa.Column('cost_incurred_usd', sa.Numeric(precision=12, scale=6), nullable=False),
+    sa.Column('cost_incurred_usd', sa.Numeric(precision=12, scale=6), nullable=False, server_default=sa.text("0")),
     sa.Column('duration_seconds', sa.Numeric(precision=10, scale=2), nullable=True),
     sa.Column('logs_url', sa.Text(), nullable=True),
     sa.Column('artifacts', sa.JSON(), nullable=False),
