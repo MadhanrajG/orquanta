@@ -75,7 +75,7 @@ def upgrade() -> None:
         op.create_table(
             "job_events",
             sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
-            sa.Column("job_id", sa.String(length=255), nullable=False),
+            sa.Column("job_id", sa.UUID(as_uuid=False), nullable=False),
             sa.Column("event_type", sa.String(length=100), nullable=False),
             sa.Column("status", sa.String(length=50), nullable=True),
             sa.Column("message", sa.Text(), nullable=True),
