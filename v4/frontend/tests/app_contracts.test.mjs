@@ -103,10 +103,10 @@ test('Refactored screens use the shared design system (ui.jsx) and dark routes',
   const appSrc = fs.readFileSync(path.join(SRC_DIR, 'App.jsx'), 'utf8')
   const darkRoutes = appSrc.match(/DARK_ROUTES\s*=\s*\[([^\]]+)\]/)
   assert.ok(darkRoutes, 'DARK_ROUTES must be defined')
-  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing']) {
+  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/audit']) {
     assert.ok(darkRoutes[1].includes(`'${route}'`), `DARK_ROUTES must include ${route}`)
   }
-  for (const page of ['Dashboard.jsx', 'JobManager.jsx', 'MarketplacePage.jsx', 'AgentMonitor.jsx']) {
+  for (const page of ['Dashboard.jsx', 'JobManager.jsx', 'MarketplacePage.jsx', 'AgentMonitor.jsx', 'AuditLog.jsx']) {
     const src = fs.readFileSync(path.join(PAGES_DIR, page), 'utf8')
     assert.match(src, /from '\.\.\/components\/ui\.jsx'/, `${page} must import shared ui.jsx primitives`)
   }
