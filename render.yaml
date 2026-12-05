@@ -69,6 +69,100 @@ services:
       - key: SENTRY_DSN
         sync: false   # Optional – error tracking
 
+  # ── Persistent Celery worker: executes durable GPU jobs (orquanta.jobs) and
+  #    ops tasks (orquanta.ops: reconciler, outbox flush). CPU-only service — no
+  #    GPU cost. Migrations run on the web service, so RUN_MIGRATIONS=false here.
+  - type: worker
+    name: orquanta-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: singapore
+    startCommand: celery -A v4.execution.celery_app worker --loglevel=info --concurrency=2 -Q orquanta.jobs,orquanta.ops
+    envVars:
+      - key: PORT
+        value: 8000
+      - key: ENV
+        value: production
+      - key: ENVIRONMENT
+        value: production
+      - key: DEMO_MODE
+        value: "false"
+      - key: ORQUANTA_DEMO_MODE
+        value: "false"
+      - key: LLM_PROVIDER
+        value: mock
+      - key: USE_REAL_PROVIDERS
+        value: "false"
+      - key: USE_REAL_INFERENCE
+        value: "false"
+      - key: RUN_MIGRATIONS
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: orquanta-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: orquanta-redis
+          property: connectionString
+      # Shared secrets — MUST be set to the SAME values as orquanta-worker's
+      # sibling web service (orquanta). Never committed; set in the dashboard.
+      - key: SECRET_KEY
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: API_KEY_SALT
+        sync: false
+      - key: AUDIT_HMAC_KEY
+        sync: false
+      - key: ORQUANTA_ENCRYPTION_KEY
+        sync: false
+
+  # ── Persistent Celery beat: periodic reconciler + outbox flush (orquanta.ops).
+  - type: worker
+    name: orquanta-beat
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: singapore
+    startCommand: celery -A v4.execution.celery_app beat --loglevel=info
+    envVars:
+      - key: ENV
+        value: production
+      - key: ENVIRONMENT
+        value: production
+      - key: DEMO_MODE
+        value: "false"
+      - key: ORQUANTA_DEMO_MODE
+        value: "false"
+      - key: USE_REAL_PROVIDERS
+        value: "false"
+      - key: USE_REAL_INFERENCE
+        value: "false"
+      - key: RUN_MIGRATIONS
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: orquanta-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: orquanta-redis
+          property: connectionString
+      - key: SECRET_KEY
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: API_KEY_SALT
+        sync: false
+      - key: AUDIT_HMAC_KEY
+        sync: false
+      - key: ORQUANTA_ENCRYPTION_KEY
+        sync: false
+
   - type: redis
     name: orquanta-redis
     plan: free

@@ -531,30 +531,42 @@ def cancel_durable_job(
     return {"job_id": job_id, "status": "cancelled"}
 
 
+_FALLBACK_WORKERS: set = set()
+_FALLBACK_LOCK = __import__("threading").Lock()
+
+
 def _dispatch_asyncio_fallback(task_kwargs: dict) -> None:
     """
-    Fallback: dispatch via asyncio.create_task when Celery/Redis unavailable.
-    Uses the existing pipeline execution engine.
-    """
-    import asyncio
+    Fallback: run the canonical ``execute_gpu_job`` task in a detached daemon
+    thread when Celery/Redis is unavailable.
 
-    async def _run():
+    The job MUST NOT run on the request-scoped asyncio loop. When the HTTP
+    response returns, that loop is torn down and any ``asyncio.create_task``
+    job is cancelled; ``Pipeline._execute`` maps ``CancelledError`` to
+    CANCELLED, leaving the job permanently CANCELLED with only a
+    ``job_created`` event and no completion/usage record. Running the same
+    Celery task function in its own thread survives the request lifecycle and
+    persists the full event chain (provisioning_started → job_running →
+    job_completed) plus billing, exactly like the worker path.
+    """
+    import threading
+
+    def _runner() -> None:
         try:
-            from .pipeline import get_pipeline
-            pipeline = get_pipeline()
-            job_id = task_kwargs["job_id"]
-            await pipeline._execute_durable(task_kwargs)
-        except Exception as exc:
+            from .tasks import execute_gpu_job
+
+            execute_gpu_job(**task_kwargs)
+        except Exception as exc:  # noqa: BLE001 - log and swallow; job already persisted
             logger.error(f"[DurablePipeline] Asyncio fallback failed: {exc}", exc_info=True)
 
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            asyncio.create_task(_run())
-        else:
-            loop.run_until_complete(_run())
-    except Exception as exc:
-        logger.error(f"[DurablePipeline] Could not dispatch asyncio fallback: {exc}")
+    worker = threading.Thread(
+        target=_runner,
+        name=f"job-fallback-{task_kwargs.get('job_id')}",
+        daemon=True,
+    )
+    with _FALLBACK_LOCK:
+        _FALLBACK_WORKERS.add(worker)
+    worker.start()
 
 
 def get_durable_job(
