@@ -13,27 +13,48 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean, Column, Date, DateTime, ForeignKey, Index, Integer,
-    Numeric, String, Text, ARRAY, BigInteger, func,
+    Numeric, String, Text, ARRAY, BigInteger, func, JSON,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB, INET
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, relationship
 import os
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./orquanta_local.db"  # Set DATABASE_URL env var in production)
-# SQLAlchemy needs asyncpg URL scheme
-if DATABASE_URL.startswith("postgresql://"):
+DATABASE_URL = (
+    os.getenv("DATABASE_URL")
+    or f"sqlite+aiosqlite:///{os.getenv('ORQUANTA_SQLITE_PATH', './orquanta_local.db')}"
+)  # Set DATABASE_URL env var in production
+# SQLAlchemy async engine needs asyncpg / aiosqlite scheme
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+asyncpg://", 1)
+elif DATABASE_URL.startswith("postgresql+psycopg2://"):
+    # CI / sync tooling may supply a psycopg2 URL; the async ORM engine
+    # requires asyncpg. The sync persistence layer (persistence.py) keeps
+    # using psycopg2, so only the async URL is normalised here.
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgresql+psycopg2://", "postgresql+asyncpg://", 1
+    )
+elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
+elif DATABASE_URL.startswith("sqlite:///"):
+    DATABASE_URL = DATABASE_URL.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
 
 
 # ─── Engine setup ────────────────────────────────────────────────────────────
 
+_engine_kwargs = {
+    "pool_pre_ping": True,
+    "echo": False,
+}
+# SQLite (aiosqlite) uses NullPool by default; pool_size/max_overflow are
+# only valid for client-server backends like PostgreSQL/asyncpg.
+if not DATABASE_URL.startswith("sqlite"):
+    _engine_kwargs["pool_size"] = 10
+    _engine_kwargs["max_overflow"] = 20
+
 engine = create_async_engine(
     DATABASE_URL,
-    pool_size=10,
-    max_overflow=20,
-    pool_pre_ping=True,
-    echo=False,
+    **_engine_kwargs,
 )
 
 AsyncSessionLocal = async_sessionmaker(
@@ -141,7 +162,7 @@ class APIKey(Base):
     name = Column(String(200), nullable=False)
     key_prefix = Column(String(20), nullable=False)
     key_hash = Column(String(200), nullable=False, unique=True)
-    scopes = Column(ARRAY(String), nullable=False, default=["read"])
+    scopes = Column(JSON, nullable=False, default=["read"])
     expires_at = Column(DateTime(timezone=True))
     last_used_at = Column(DateTime(timezone=True))
     is_active = Column(Boolean, nullable=False, default=True)
@@ -359,3 +380,152 @@ class SpotPriceHistory(Base):
     price_usd_hr = Column(Numeric(10, 6), nullable=False)
     availability = Column(String(20))
     recorded_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+# ─── Phase 1 AI Studio Models ────────────────────────────────────────────────
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=_uuid)
+    organization_id = Column(UUID(as_uuid=False), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+    __table_args__ = (
+        Index("ix_projects_org_user", "organization_id", "user_id"),
+    )
+
+    organization = relationship("Organization")
+    user = relationship("User")
+    conversations = relationship("Conversation", back_populates="project", cascade="all, delete-orphan")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "organization_id": self.organization_id,
+            "user_id": self.user_id,
+            "name": self.name,
+            "description": self.description,
+            "is_active": self.is_active,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=_uuid)
+    project_id = Column(UUID(as_uuid=False), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    organization_id = Column(UUID(as_uuid=False), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(200), nullable=False, default="New Conversation")
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+    __table_args__ = (
+        Index("ix_conversations_project_user", "project_id", "user_id"),
+        Index("ix_conversations_org_user", "organization_id", "user_id"),
+    )
+
+    project = relationship("Project", back_populates="conversations")
+    messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan", order_by="Message.created_at")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "project_id": self.project_id,
+            "user_id": self.user_id,
+            "organization_id": self.organization_id,
+            "title": self.title,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=_uuid)
+    conversation_id = Column(UUID(as_uuid=False), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(20), nullable=False)
+    content = Column(Text, nullable=False)
+    model = Column(String(100), nullable=True)
+    provider = Column(String(50), nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    total_tokens = Column(Integer, nullable=True)
+    cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+    __table_args__ = (
+        Index("ix_messages_conversation", "conversation_id"),
+        Index("ix_messages_user", "user_id"),
+    )
+
+    conversation = relationship("Conversation", back_populates="messages")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "conversation_id": self.conversation_id,
+            "user_id": self.user_id,
+            "role": self.role,
+            "content": self.content,
+            "model": self.model,
+            "provider": self.provider,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": float(self.cost_usd or 0),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class UsageRecord(Base):
+    __tablename__ = "usage_records"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=_uuid)
+    user_id = Column(UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    organization_id = Column(UUID(as_uuid=False), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id = Column(UUID(as_uuid=False), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    conversation_id = Column(UUID(as_uuid=False), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True)
+    provider = Column(String(50), nullable=False)
+    model = Column(String(100), nullable=False)
+    input_tokens = Column(Integer, nullable=True, default=0)
+    output_tokens = Column(Integer, nullable=True, default=0)
+    total_tokens = Column(Integer, nullable=True, default=0)
+    cost_usd = Column(Numeric(12, 6), nullable=False, default=0)
+    duration_ms = Column(Integer, nullable=True)
+    status = Column(String(20), nullable=False, default="success")
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+    __table_args__ = (
+        Index("ix_usage_user_created", "user_id", "created_at"),
+        Index("ix_usage_org_created", "organization_id", "created_at"),
+        Index("ix_usage_project_created", "project_id", "created_at"),
+    )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "organization_id": self.organization_id,
+            "project_id": self.project_id,
+            "conversation_id": self.conversation_id,
+            "provider": self.provider,
+            "model": self.model,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": float(self.cost_usd or 0),
+            "duration_ms": self.duration_ms,
+            "status": self.status,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
