@@ -137,7 +137,7 @@ def upgrade() -> None:
     sa.Column('cost_incurred_usd', sa.Numeric(precision=12, scale=6), nullable=False, server_default=sa.text("0")),
     sa.Column('duration_seconds', sa.Numeric(precision=10, scale=2), nullable=True),
     sa.Column('logs_url', sa.Text(), nullable=True),
-    sa.Column('artifacts', sa.JSON(), nullable=False),
+    sa.Column('artifacts', sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
     sa.Column('gpu_peak_util_pct', sa.Numeric(precision=5, scale=2), nullable=True),
     sa.Column('gpu_peak_mem_gb', sa.Numeric(precision=8, scale=2), nullable=True),
     sa.Column('metadata', sa.JSON(), nullable=False),

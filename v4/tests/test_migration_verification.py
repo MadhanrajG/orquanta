@@ -12,11 +12,24 @@ import sqlite3
 import tempfile
 import shutil
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from alembic.config import Config
 from alembic import command
 from alembic.script import ScriptDirectory
+
+
+def _script_head() -> str:
+    """Single head of the migration chain (fails if the chain has branched)."""
+    from v4.tests.test_helpers import alembic_config
+    heads = ScriptDirectory.from_config(alembic_config()).get_heads()
+    assert len(heads) == 1, f"migration chain must have exactly one head, got {heads}"
+    return heads[0]
+from v4.tests.test_helpers import patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("patch_all_db_modules")
 
 
 def _make_cfg(db_url: str) -> Config:
@@ -56,11 +69,13 @@ def _get_alembic_version(conn) -> str | None:
     return row[0] if row else None
 
 
-# Expected schema after full migration (001 + 002)
+# Expected schema after full migration (001 through 010)
 EXPECTED_TABLES = [
-    "alembic_version", "api_keys", "audit_log", "cost_records",
-    "goals", "instances", "job_events", "jobs",
-    "organizations", "outbox_events", "spot_price_history", "users",
+    "alembic_version", "api_keys", "audit_log", "billing_subscriptions",
+    "cost_records", "free_notebooks", "goals", "instances", "job_events",
+    "jobs", "organizations", "outbox_events", "schedules", "schedule_runs",
+    "spot_price_history", "stripe_webhook_events", "users", "webhooks",
+    "webhook_deliveries", "wizard_sessions",
 ]
 
 EXPECTED_JOBS_COLUMNS = {
@@ -85,6 +100,14 @@ EXPECTED_INDEXES = [
     "ix_outbox_events_published",
     "ix_jobs_idempotency_key", "ix_jobs_celery_task_id", "ix_jobs_provider_job_id",
     "ix_jobs_worker_lease_expiry", "ix_jobs_lease_generation",
+    "ix_webhooks_user_id", "ix_webhooks_organization_id", "ix_webhooks_inbound_token",
+    "ix_webhook_deliveries_webhook_id",
+    "ix_schedules_user_id", "ix_schedules_organization_id",
+    "ix_schedule_runs_schedule_id",
+    "ix_wizard_sessions_user_id",
+    "ix_billing_subscriptions_customer_id",
+    "ix_stripe_webhook_events_org_id",
+    "ix_free_notebooks_user_id", "ix_free_notebooks_org_id",
 ]
 
 
@@ -107,7 +130,7 @@ def test_clean_install():
         # Verify alembic version
         conn = sqlite3.connect(db_path)
         version = _get_alembic_version(conn)
-        assert version == "004_job_lease_generation", f"Expected head version, got {version}"
+        assert version == _script_head(), f"Expected head version, got {version}"
         print(f"  [PASS] Alembic version at head: {version}")
 
         # Verify all tables exist
@@ -141,6 +164,54 @@ def test_clean_install():
         assert "payload" in oe_cols and "published" in oe_cols
         assert "published_at" in oe_cols
         print("  [PASS] outbox_events table structure correct")
+
+        # Verify webhooks table structure (migration 008)
+        wh_cols = _get_columns(conn, "webhooks")
+        assert "id" in wh_cols and "user_id" in wh_cols and "url" in wh_cols
+        assert "events" in wh_cols and "inbound_token" in wh_cols
+        print("  [PASS] webhooks table structure correct")
+
+        # Verify webhook_deliveries table structure (migration 008)
+        wd_cols = _get_columns(conn, "webhook_deliveries")
+        assert "id" in wd_cols and "webhook_id" in wd_cols
+        assert "event" in wd_cols and "attempted_at" in wd_cols
+        print("  [PASS] webhook_deliveries table structure correct")
+
+        # Verify schedules table structure (migration 008)
+        sch_cols = _get_columns(conn, "schedules")
+        assert "id" in sch_cols and "user_id" in sch_cols and "goal" in sch_cols
+        assert "cron_expr" in sch_cols and "enabled" in sch_cols
+        print("  [PASS] schedules table structure correct")
+
+        # Verify schedule_runs table structure (migration 008)
+        sr_cols = _get_columns(conn, "schedule_runs")
+        assert "run_id" in sr_cols and "schedule_id" in sr_cols
+        assert "job_id" in sr_cols and "fired_at" in sr_cols
+        print("  [PASS] schedule_runs table structure correct")
+
+        # Verify wizard_sessions table structure (migration 009)
+        ws_cols = _get_columns(conn, "wizard_sessions")
+        assert "session_id" in ws_cols and "user_id" in ws_cols
+        assert "step" in ws_cols and "status" in ws_cols
+        print("  [PASS] wizard_sessions table structure correct")
+
+        # Verify billing_subscriptions table structure (migration 010)
+        bs_cols = _get_columns(conn, "billing_subscriptions")
+        assert "org_id" in bs_cols and "stripe_customer_id" in bs_cols
+        assert "plan" in bs_cols and "status" in bs_cols
+        print("  [PASS] billing_subscriptions table structure correct")
+
+        # Verify stripe_webhook_events table structure (migration 010)
+        swe_cols = _get_columns(conn, "stripe_webhook_events")
+        assert "event_id" in swe_cols and "event_type" in swe_cols
+        assert "org_id" in swe_cols and "processed_at" in swe_cols
+        print("  [PASS] stripe_webhook_events table structure correct")
+
+        # Verify free_notebooks table structure (migration 010)
+        fn_cols = _get_columns(conn, "free_notebooks")
+        assert "job_id" in fn_cols and "user_id" in fn_cols
+        assert "goal" in fn_cols and "notebook_json" in fn_cols
+        print("  [PASS] free_notebooks table structure correct")
 
         # Verify idempotency_key unique index
         cur = conn.execute(
@@ -248,7 +319,7 @@ def test_existing_db_upgrade():
 
         # Verify version advanced
         version = _get_alembic_version(conn)
-        assert version == "004_job_lease_generation", f"Expected head version after upgrade, got {version}"
+        assert version == _script_head(), f"Expected head version after upgrade, got {version}"
         print(f"  [PASS] Alembic version after upgrade: {version}")
 
         # Verify existing data preserved
@@ -267,6 +338,17 @@ def test_existing_db_upgrade():
         assert "job_events" in tables_002, "job_events should exist after 002"
         assert "outbox_events" in tables_002, "outbox_events should exist after 002"
         print("  [PASS] job_events and outbox_events created by 002")
+
+        # Verify migrations 003-010 additions now exist
+        assert "webhooks" in tables_002, "webhooks should exist after 008"
+        assert "webhook_deliveries" in tables_002, "webhook_deliveries should exist after 008"
+        assert "schedules" in tables_002, "schedules should exist after 008"
+        assert "schedule_runs" in tables_002, "schedule_runs should exist after 008"
+        assert "wizard_sessions" in tables_002, "wizard_sessions should exist after 009"
+        assert "billing_subscriptions" in tables_002, "billing_subscriptions should exist after 010"
+        assert "stripe_webhook_events" in tables_002, "stripe_webhook_events should exist after 010"
+        assert "free_notebooks" in tables_002, "free_notebooks should exist after 010"
+        print("  [PASS] Migrations 003-010 tables created")
 
         cols_002 = _get_columns(conn, "jobs")
         assert "script" in cols_002, "script column should exist after 002"
