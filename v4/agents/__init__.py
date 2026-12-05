@@ -1,5 +1,5 @@
 """OrQuanta Agentic v1.0  -  Agents Package."""
-from .master_orchestrator import MasterOrchestrator
+from .master_orchestrator import MasterOrchestrator, get_orchestrator
 from .scheduler_agent import SchedulerAgent
 from .cost_optimizer_agent import CostOptimizerAgent
 from .healing_agent import HealingAgent
@@ -15,6 +15,7 @@ BomaxKernelBridge = OrQuantaKernelBridge  # backward-compat alias
 
 __all__ = [
     "MasterOrchestrator",
+    "get_orchestrator",
     "SchedulerAgent",
     "CostOptimizerAgent",
     "HealingAgent",

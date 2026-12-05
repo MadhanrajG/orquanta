@@ -24,7 +24,7 @@ alembic==1.14.0
 psycopg2-binary==2.9.10             # For sync migrations (psql-compat)
 
 # ─── Caching / Queues ─────────────────────────────────────────────────────────
-redis==5.2.1
+redis==6.2.0
 celery[redis]==5.4.0
 
 # ─── HTTP / Async ─────────────────────────────────────────────────────────────
