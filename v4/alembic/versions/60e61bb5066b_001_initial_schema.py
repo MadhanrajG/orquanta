@@ -131,7 +131,7 @@ def upgrade() -> None:
     sa.Column('required_vram_gb', sa.Integer(), nullable=True),
     sa.Column('max_cost_usd', sa.Numeric(precision=12, scale=4), nullable=True),
     sa.Column('max_runtime_minutes', sa.Integer(), nullable=True),
-    sa.Column('priority_score', sa.Numeric(precision=5, scale=4), nullable=False),
+    sa.Column('priority_score', sa.Numeric(precision=5, scale=4), nullable=False, server_default=sa.text("0.5")),
     sa.Column('status', sa.String(length=50), nullable=False),
     sa.Column('exit_code', sa.Integer(), nullable=True),
     sa.Column('cost_incurred_usd', sa.Numeric(precision=12, scale=6), nullable=False),

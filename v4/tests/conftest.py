@@ -61,6 +61,8 @@ def test_database():
     # Patch modules that read DATABASE_URL at import time
     _patch_module_db("v4.api.middleware.auth", db_path)
     _patch_module_db("v4.api.routers.api_keys", db_path)
+    _patch_module_db("v4.database.workspace_persistence", db_path)
+    _patch_module_db("v4.database.persistence", db_path)
     yield db_path
     # Cleanup
     shutil.rmtree(tmpdir, ignore_errors=True)
