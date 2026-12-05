@@ -37,13 +37,19 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements_deploy.txt pytest pytest-cov pytest-asyncio
+        run: pip install --no-cache-dir -r v4/requirements.txt
+
+      - name: Compile check
+        run: python -m compileall -q v4/
 
       - name: Run tests
         env:
-          JWT_SECRET_KEY: test-secret-key-ci
+          ENV: test
+          JWT_SECRET_KEY: test-secret-key-ci-32-characters-minimum
           LLM_PROVIDER: mock
           USE_REAL_PROVIDERS: 'false'
+          USE_REAL_INFERENCE: 'false'
+          ORQUANTA_DEMO_MODE: 'false'
           PYTHONPATH: .
         run: |
           python -m pytest v4/tests/ -v \
@@ -51,6 +57,7 @@ jobs:
             --junitxml=test-results.xml \
             --cov=v4 \
             --cov-report=xml \
+            -o faulthandler_timeout=180 \
             -p no:warnings
 
       - name: Upload test results
@@ -60,11 +67,30 @@ jobs:
           name: test-results
           path: test-results.xml
 
-  # ─── 2. Security scan ──────────────────────────────────────────────────────
+  # ─── 2. Frontend Tests & Production Build ──────────────────────────────────
+  frontend-test:
+    name: Frontend Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install, test, and build React SPA
+        working-directory: v4/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  # ─── 3. Security scan ──────────────────────────────────────────────────────
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, frontend-test]
     steps:
       - uses: actions/checkout@v4
 
@@ -82,6 +108,9 @@ jobs:
       - name: Safety (known CVEs)
         run: safety check -r requirements_deploy.txt --full-report || true
 
+      - name: Tracked secret scanner
+        run: python -m v4.security.secret_scan .
+
       - name: No hardcoded secrets
         run: |
           if grep -rn "sk-[a-zA-Z0-9]\{48\}" v4/ --include="*.py" | grep -v test; then
@@ -94,11 +123,150 @@ jobs:
           fi
           echo "No hardcoded secrets found."
 
+  # ─── 3b. Live PostgreSQL 16 + Redis 7 + Celery Staging Gate ─────────────────
+  staging-services-integration:
+    name: Live PG 16 + Redis 7 + Celery Staging Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orquanta_test
+          POSTGRES_USER: orquanta
+          POSTGRES_PASSWORD: orquanta-dev-change-me
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U orquanta -d orquanta_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    env:
+      ENV: development
+      ORQUANTA_ENV: development
+      DATABASE_URL: postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test
+      POSTGRES_TEST_URL: postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test
+      REDIS_URL: redis://localhost:6379/0
+      REDIS_TEST_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/1
+      CELERY_ENABLED: 'true'
+      REQUIRE_DURABLE_QUEUE: 'true'
+      ORQUANTA_REQUIRE_INTEGRATION: '1'
+      ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK: 'true'
+      JWT_SECRET_KEY: test-secret-key-ci-32-characters-minimum
+      LLM_PROVIDER: mock
+      USE_REAL_PROVIDERS: 'false'
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r v4/requirements.txt
+
+      - name: Apply Alembic migrations
+        run: python -m v4.database.migrate --revision head
+
+      - name: Start Celery Worker & Beat and run live PG/Redis/Celery integration tests
+        run: |
+          celery -A v4.execution.celery_app worker --loglevel=info --concurrency=2 -Q orquanta.jobs,orquanta.ops > /tmp/deploy-celery-worker.log 2>&1 &
+          WORKER_PID=$!
+          celery -A v4.execution.celery_app beat --loglevel=info > /tmp/deploy-celery-beat.log 2>&1 &
+          BEAT_PID=$!
+          trap "kill $WORKER_PID $BEAT_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 20); do
+            if celery -A v4.execution.celery_app inspect ping -t 3 >/dev/null 2>&1 && kill -0 $BEAT_PID 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          kill -0 $BEAT_PID 2>/dev/null || { echo "Celery Beat failed to stay running"; cat /tmp/deploy-celery-beat.log; exit 1; }
+          python -m v4.scripts.verify_staging_infra --timeout 30
+          python -m pytest v4/tests/test_live_distributed_e2e.py \
+            -p no:cacheprovider -v -rs --tb=short --junitxml=test-results-deploy-live-e2e.xml
+          # Stop live worker/beat BEFORE destructive DB-drop / Redis-flush suites
+          kill $WORKER_PID $BEAT_PID 2>/dev/null || true
+          wait $WORKER_PID $BEAT_PID 2>/dev/null || true
+
+      - name: Run destructive PG/Redis suites in isolated scratch DB & Redis namespace
+        run: |
+          python - <<'PY'
+          import psycopg2
+          conn = psycopg2.connect("postgresql://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test")
+          conn.autocommit = True
+          cur = conn.cursor()
+          cur.execute("DROP DATABASE IF EXISTS orquanta_pg_scratch WITH (FORCE)")
+          cur.execute("CREATE DATABASE orquanta_pg_scratch")
+          conn.close()
+          PY
+          POSTGRES_TEST_URL=postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_pg_scratch \
+          DATABASE_URL=postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_pg_scratch \
+          REDIS_TEST_URL=redis://localhost:6379/2 \
+          REDIS_URL=redis://localhost:6379/2 \
+          python -m pytest v4/tests/test_postgresql_integration.py \
+            v4/tests/test_redis_celery_integration.py \
+            -p no:cacheprovider -v -rs --tb=short --junitxml=test-results-deploy-isolated.xml
+          python - <<'PY'
+          import psycopg2
+          conn = psycopg2.connect("postgresql://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test")
+          conn.autocommit = True
+          conn.cursor().execute("DROP DATABASE IF EXISTS orquanta_pg_scratch WITH (FORCE)")
+          conn.close()
+          PY
+
+      - name: Run staging durable flow & migration 008/009/010 regression suites
+        run: |
+          python -m pytest v4/tests/test_staging_durable_flow.py \
+            v4/tests/test_durable_webhooks_schedules.py \
+            -p no:cacheprovider -v -rs --tb=short --junitxml=test-results-deploy-staging.xml
+
+      - name: Fail if any required integration test was skipped
+        run: |
+          python - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          total_tests = 0
+          total_skipped = 0
+          for xml_file in ("test-results-deploy-live-e2e.xml", "test-results-deploy-isolated.xml", "test-results-deploy-staging.xml"):
+              root = ET.parse(xml_file).getroot()
+              suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+              total_tests += sum(int(s.get("tests", 0)) for s in suites)
+              total_skipped += sum(int(s.get("skipped", 0)) for s in suites)
+          print(f"executed={total_tests - total_skipped} skipped={total_skipped}")
+          sys.exit(1 if total_skipped or total_tests == 0 else 0)
+          PY
+
+      - name: Upload staging service integration logs & XML results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-services-integration-results
+          path: |
+            test-results-deploy-live-e2e.xml
+            test-results-deploy-isolated.xml
+            test-results-deploy-staging.xml
+            /tmp/deploy-celery-worker.log
+          retention-days: 7
+
   # ─── 3. Deploy Cloudflare Worker + Pages ──────────────────────────────────
   deploy-cloudflare:
     name: Deploy CF Worker + Pages
     runs-on: ubuntu-latest
-    needs: [test, security-scan]
+    needs: [test, frontend-test, security-scan, staging-services-integration]
     if: github.ref == 'refs/heads/main'
     environment:
       name: production
@@ -148,7 +316,7 @@ jobs:
   build-image:
     name: Build Docker Image → GHCR
     runs-on: ubuntu-latest
-    needs: [test, security-scan]
+    needs: [test, frontend-test, security-scan, staging-services-integration]
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -237,13 +405,13 @@ jobs:
         run: |
           sleep 10
           for i in $(seq 1 6); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://orquanta.com/health || echo "000")
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://orquanta.com/api/health || echo "000")
             if [ "$STATUS" = "200" ]; then
-              echo "orquanta.com/health → HTTP 200"
+              echo "orquanta.com/api/health → HTTP 200"
               exit 0
             fi
             echo "Attempt $i/6 — HTTP $STATUS — waiting 5s..."
             sleep 5
           done
-          echo "Smoke test inconclusive — tunnel may still be warming"
-          exit 0
+          echo "ERROR: Smoke test failed — https://orquanta.com/api/health did not return HTTP 200"
+          exit 1
