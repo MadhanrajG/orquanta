@@ -6,9 +6,10 @@
 
 - **Repository:** `C:\ai-gpu-cloud`
 - **Branch:** `main`
-- **HEAD at assessment:** `59fa59a` (working tree ahead — uncommitted fixes, see §8)
+- **HEAD at assessment:** `59fa59a` → **HEAD now `275361f`** (main; pushed to origin/main)
 - **Last verified:** 2026-12-05
-- **Overall release status:** **NOT PRODUCTION READY** (code green locally; integrations unverified)
+- **Overall release status:** **NOT PRODUCTION READY** (CI green on main; prod blocked on external creds/staging)
+- **CI status (main @ `275361f`):** ✅ Integration Tests (PostgreSQL 16 + Redis 7) PASS · ✅ $0 Stack (incl. Cloudflare Worker + Pages deploy) PASS
 
 Status labels used: `VERIFIED COMPLETE` · `IMPLEMENTED — NOT VERIFIED` · `PARTIALLY COMPLETE` · `BLOCKED` · `NOT IMPLEMENTED` · `REQUIRES EXTERNAL AUTHORIZATION`
 
@@ -26,12 +27,12 @@ and **release hygiene** (committing the working tree), not on missing core code.
 | Backend startup / routing | VERIFIED COMPLETE (335 routes import) |
 | Local test suite | VERIFIED COMPLETE (849 pass / 0 fail) |
 | Frontend production build | VERIFIED COMPLETE (9.54s) |
-| PostgreSQL / Redis / Celery integration | IMPLEMENTED — NOT VERIFIED (CI-only, no Docker locally) |
+| PostgreSQL / Redis / Celery integration | VERIFIED COMPLETE (live PG16 + Redis7 + Celery suites green in CI) |
 | Real model providers (Groq/OpenAI/…) | IMPLEMENTED — NOT VERIFIED (no credentials; mock labelled) |
 | GPU provisioning (RunPod) | IMPLEMENTED — NOT VERIFIED (no key; no paid provisioning) |
 | Stripe billing | IMPLEMENTED — NOT VERIFIED (no keys; test-mode only) |
 | SAML/OIDC SSO · SOC 2 · backup runbook | NOT IMPLEMENTED (enterprise-prod gaps) |
-| Git release boundary | BLOCKED (dirty tree; needs owner commit authorization) |
+| Git release boundary | IN PROGRESS (main CI green @ `275361f`; `release/orquanta-2.0-rc1` behind main; PR #2 open) |
 
 ---
 
@@ -61,6 +62,8 @@ and **release hygiene** (committing the working tree), not on missing core code.
 | 2 | Gated 3 optional heavy-dep tests with `pytest.importorskip("torch"/"transformers")` (were hard-failing in clean env + CI). Not disabled — correctly conditional on optional deps. | `v4/tests/test_offline_agentic_acceptance.py` | Now SKIP (not FAIL) |
 | 3 | Synced local venv with `v4/requirements.txt` (`aiosqlite` already pinned at line 14; local drift only). | env only | App imports |
 | 4 | Extended `.gitignore` for transient QA artifacts + one-off scratch scripts. | `.gitignore` | — |
+| 5 | `fix: align SPA base path with /app/ production routing` (f6c85f7) — vite `base:'/app/'` + BrowserRouter basename from BASE_URL + main.py `/app/assets` + corrected Pages `_redirects`. Fixes SPA asset 404s under `orquanta.com/app/`. | `vite.config.js`, `App.jsx`, `main.py`, `public/_redirects` | build emits `/app/assets/*`; import 336 routes; 75 smoke tests pass |
+| 6 | `docs: deployment/backup/restore/rollback runbook` + read-only credential smoke harness (skips absent creds; never provisions/charges) (8ab7c85). | `ORQUANTA_DEPLOYMENT_RUNBOOK.md`, `v4/scripts/smoke_credentials.py` | harness runs: verified=0 skipped=4 failed=0 |
 
 ---
 
