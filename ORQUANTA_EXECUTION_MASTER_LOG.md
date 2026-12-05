@@ -4,6 +4,14 @@
 **Branch:** main · **HEAD:** f6c85f7 (local commits only; NOT pushed)
 **Owner boundary:** engineering executes; owner approves git release, credentials, spend, protected files.
 
+## Cycle 2026-12-05 (cont.) — Gate 3/4 LIVE CI (pushed to release branch)
+
+- Pushed corrective commit to `release/orquanta-2.0-rc1` (fast-forward, PR #2 updated). Live CI triggered.
+- **Fixed real app bug** `7ade8f1`: `auth._get_db` NameError `psycopg2` (module-level import only bound when _USE_PG at import; tests flip _USE_PG at runtime) → lazy import. Result: live `test_live_approval_release_and_cancellation` + `test_live_postgres_migrations_008_and_009_persistence` now PASS.
+- **Attempted** `62dc618`: outbox insert sets published=FALSE (was NULL; flush `WHERE NOT published` excluded NULL). Did NOT resolve CI (dispatched still 0) → row not visible to worker process; likely test/worker env interaction needing live debugging.
+- **Remaining live failures (2):** `test_live_api_postgres_redis_celery_worker_cpu_e2e` (corr_id not in event payload) and `test_live_outbox_recovery_and_stuck_job_reconciler` (flush dispatched 0). Both appear environment/worker-visibility related, not clear app-logic defects.
+- Local full suite remains 849/0 (SQLite). NOT production-ready; live integration incomplete.
+
 ## Cycle 2026-12-05 (cont.) — Gate 2C/3 RESOLVED (self-contained + green)
 
 - Applied H1 fix in `v4/conftest.py`: in-memory no-op Redis blacklist installed in the autouse fixture (JWT revocation no longer fails closed without Redis). Module-load attempt was too early (env unset) → moved into fixture.
