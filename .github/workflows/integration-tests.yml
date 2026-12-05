@@ -14,21 +14,21 @@ permissions:
 
 env:
   PYTHON_VERSION: '3.11'
-  POSTGRES_VERSION: '16'
-  REDIS_VERSION: '7'
+  # Test-only credentials for ephemeral CI service containers (not secrets).
   POSTGRES_TEST_URL: postgresql://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test
   REDIS_TEST_URL: redis://localhost:6379/0
   JWT_SECRET_KEY: test-secret-key-ci-32-characters-minimum
   LLM_PROVIDER: mock
   USE_REAL_PROVIDERS: 'false'
   PYTHONPATH: ${{ github.workspace }}
+  PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
-  # ─── 1. Local Regression Suite (198 non-integration tests) ──────────────────────
+  # ─── 1. Full local suite (SQLite; service-dependent tests skip here) ──────────
   local-regression:
-    name: Local Regression (198 tests)
+    name: Local Regression (SQLite)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -38,30 +38,28 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            v4/requirements.txt
-            requirements.txt
-            requirements_deploy.txt
+          cache-dependency-path: v4/requirements.txt
 
-      - name: Install dependencies
-        run: |
-          pip install -r v4/requirements.txt
-          pip install pytest pytest-cov pytest-asyncio pytest-mock
+      - name: Install pinned dependencies
+        run: pip install --no-cache-dir -r v4/requirements.txt
 
-      - name: Run local regression tests
-        working-directory: ${{ github.workspace }}/v4
+      - name: Ensure aiosqlite for SQLite tests
+        run: pip install --no-cache-dir aiosqlite==0.22.1
+
+      - name: Show pinned security-critical versions
+        run: python -c "import jwt, cryptography, aiosqlite; print('PyJWT', jwt.__version__, '| cryptography', cryptography.__version__, '| aiosqlite', aiosqlite.__version__)"
+
+      - name: Run full suite (forward order)
         run: |
-          python -m pytest tests/ \
-            -v \
-            --tb=short \
-            --junitxml=../test-results-local.xml \
-            --cov=. \
-            --cov-report=xml:../coverage-local.xml \
-            -p no:warnings \
-            --ignore=tests/test_postgresql_integration.py \
-            --ignore=tests/test_redis_celery_integration.py \
-            --maxfail=0 \
-            -o junit_family=xunit2
+          python -m pytest v4/tests -p no:cacheprovider -rs \
+            -o faulthandler_timeout=180 \
+            --junitxml=test-results-local.xml \
+            --cov=v4 --cov-report=xml:coverage-local.xml
+
+      - name: Run full suite (reverse file order — detects order dependence)
+        run: |
+          FILES=$(ls v4/tests/test_*.py | sort -r)
+          python -m pytest $FILES -p no:cacheprovider -q -o faulthandler_timeout=180
 
       - name: Upload local test results
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
@@ -73,9 +71,9 @@ jobs:
             coverage-local.xml
           retention-days: 7
 
-  # ─── 2. PostgreSQL 16 Integration Tests (9 tests) ────────────────────────────────
+  # ─── 2. PostgreSQL 16 integration (must run; unavailable service = failure) ───
   postgresql-integration:
-    name: PostgreSQL 16 Integration (9 tests)
+    name: PostgreSQL 16 Integration
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -89,9 +87,11 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U orquanta -d orquanta_test"
-          --health-interval=10s
+          --health-interval=5s
           --health-timeout=5s
-          --health-retries=10
+          --health-retries=20
+    env:
+      ORQUANTA_REQUIRE_INTEGRATION: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -101,66 +101,39 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            v4/requirements.txt
-            requirements.txt
-            requirements_deploy.txt
+          cache-dependency-path: v4/requirements.txt
 
-      - name: Install dependencies
-        run: |
-          pip install -r v4/requirements.txt
-          pip install pytest pytest-cov pytest-asyncio pytest-mock
-
-      - name: Install PostgreSQL client tools
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
-
-      - name: Wait for PostgreSQL to be ready
-        run: |
-          for i in {1..30}; do
-            if pg_isready -h localhost -p 5432 -U orquanta -d orquanta_test >/dev/null 2>&1; then
-              echo "PostgreSQL is ready"
-              exit 0
-            fi
-            echo "Waiting for PostgreSQL... ($i/30)"
-            sleep 2
-          done
-          echo "PostgreSQL did not become ready in time"
-          exit 1
-
-      - name: Copy and patch alembic.ini for migration access
-        run: |
-          cp ${{ github.workspace }}/alembic.ini ${{ github.workspace }}/v4/alembic.ini
-          sed -i 's|script_location = v4/alembic|script_location = alembic|' ${{ github.workspace }}/v4/alembic.ini
+      - name: Install pinned dependencies
+        run: pip install --no-cache-dir -r v4/requirements.txt
 
       - name: Run PostgreSQL integration tests
-        working-directory: ${{ github.workspace }}/v4
-        env:
-          POSTGRES_TEST_URL: ${{ env.POSTGRES_TEST_URL }}
         run: |
-          python -m pytest tests/test_postgresql_integration.py \
-            -v \
-            --tb=long \
-            --junitxml=../test-results-pg.xml \
-            --cov=. \
-            --cov-report=xml:../coverage-pg.xml \
-            -p no:warnings \
-            --maxfail=0 \
-            -o junit_family=xunit2
+          python -m pytest v4/tests/test_postgresql_integration.py v4/tests/test_postgresql_byok_rag.py \
+            -p no:cacheprovider -v -rs --tb=long --junitxml=test-results-pg.xml
+
+      - name: Fail if any PostgreSQL test was skipped
+        run: |
+          python - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse("test-results-pg.xml").getroot()
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          tests = sum(int(s.get("tests", 0)) for s in suites)
+          skipped = sum(int(s.get("skipped", 0)) for s in suites)
+          print(f"executed={tests - skipped} skipped={skipped}")
+          sys.exit(1 if skipped or tests == 0 else 0)
+          PY
 
       - name: Upload PostgreSQL test results
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
         if: always()
         with:
           name: postgresql-integration-results
-          path: |
-            test-results-pg.xml
-            coverage-pg.xml
+          path: test-results-pg.xml
           retention-days: 7
 
-  # ─── 3. Redis 7 + Celery Integration Tests (13 tests) ───────────────────────────
+  # ─── 3. Redis 7 + Celery integration (must run) ───────────────────────────────
   redis-celery-integration:
-    name: Redis 7 + Celery Integration (13 tests)
+    name: Redis 7 + Celery Integration
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -170,9 +143,12 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=5s
           --health-timeout=3s
-          --health-retries=10
+          --health-retries=20
+    env:
+      ORQUANTA_REQUIRE_INTEGRATION: '1'
+      REDIS_URL: redis://localhost:6379/0
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -182,72 +158,97 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            v4/requirements.txt
-            requirements.txt
-            requirements_deploy.txt
+          cache-dependency-path: v4/requirements.txt
 
-      - name: Install dependencies
+      - name: Install pinned dependencies
+        run: pip install --no-cache-dir -r v4/requirements.txt
+
+      - name: Run Redis/Celery + live JWT revocation tests
         run: |
-          pip install -r v4/requirements.txt
-          pip install pytest pytest-cov pytest-asyncio pytest-mock
+          python -m pytest v4/tests/test_redis_celery_integration.py \
+            v4/tests/test_security_2b_2_stageA1_jwt_revocation.py \
+            -p no:cacheprovider -v -rs --tb=long --junitxml=test-results-redis.xml
 
-      - name: Install Redis CLI tools
+      - name: Fail if any Redis integration test was skipped
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq redis-tools
+          python - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse("test-results-redis.xml").getroot()
+          cases = root.iter("testcase")
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          print("skipped:", skipped)
+          sys.exit(1 if skipped else 0)
+          PY
 
-      - name: Wait for Redis to be ready
-        run: |
-          for i in {1..30}; do
-            if redis-cli -h localhost -p 6379 ping >/dev/null 2>&1; then
-              echo "Redis is ready"
-              exit 0
-            fi
-            echo "Waiting for Redis... ($i/30)"
-            sleep 2
-          done
-          echo "Redis did not become ready in time"
-          exit 1
-
-      - name: Copy and patch alembic.ini for migration access
-        run: |
-          cp ${{ github.workspace }}/alembic.ini ${{ github.workspace }}/v4/alembic.ini
-          sed -i 's|script_location = v4/alembic|script_location = alembic|' ${{ github.workspace }}/v4/alembic.ini
-
-      - name: Run Redis/Celery integration tests
-        working-directory: ${{ github.workspace }}/v4
-        env:
-          REDIS_TEST_URL: ${{ env.REDIS_TEST_URL }}
-        run: |
-          python -m pytest tests/test_redis_celery_integration.py \
-            -v \
-            --tb=long \
-            --junitxml=../test-results-redis.xml \
-            --cov=. \
-            --cov-report=xml:../coverage-redis.xml \
-            -p no:warnings \
-            --maxfail=0 \
-            -o junit_family=xunit2
-
-      - name: Upload Redis/Celery test results
+      - name: Upload Redis test results
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
         if: always()
         with:
           name: redis-celery-integration-results
-          path: |
-            test-results-redis.xml
-            coverage-redis.xml
+          path: test-results-redis.xml
           retention-days: 7
 
-  # ─── 4. Cross-Service Integration (PostgreSQL + Redis together) ──────────────────
-  # Retained: validates Celery worker + PostgreSQL job persistence together.
-  # The individual integration tests run against single services; this suite
-  # exercises scenarios where both DB and broker are used simultaneously
-  # (e.g., task submission → DB persistence → worker execution → DB update).
-  cross-service-integration:
-    name: Cross-Service Integration (PG + Redis)
+  # ─── 4. Security: secrets + dependency vulnerabilities ────────────────────────
+  security-scans:
+    name: Security — Secrets + Dependency Audit
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Scan tracked files for hard-coded secrets
+        run: python -m v4.security.secret_scan .
+
+      - name: Python dependency vulnerability audit (pip-audit)
+        run: |
+          pip install pip-audit==2.7.3
+          # Ignored IDs have NO fixed release yet (reviewed 2026-12-01); every
+          # other advisory fails this job. Re-check and remove when fixes ship.
+          #   chromadb 0.5.23: PYSEC-2026-3813/3814/3815 (vector memory store)
+          #   paramiko 3.5.0:  PYSEC-2026-2858 (SSH job runner)
+          pip-audit -r v4/requirements.txt --progress-spinner off             --ignore-vuln PYSEC-2026-3813 --ignore-vuln PYSEC-2026-3814             --ignore-vuln PYSEC-2026-3815 --ignore-vuln PYSEC-2026-2858
+
+  # ─── 5. Frontend build + npm audit ───────────────────────────────────────────
+  frontend:
+    name: Frontend Build + npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: v4/frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Set up Node
+        uses: actions/setup-node@v4  # TODO: pin to commit SHA (like actions/checkout@...)
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: v4/frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Validate Compose configuration files
+        working-directory: ${{ github.workspace }}
+        run: |
+          docker compose -f docker-compose.dev.yml config -q
+          POSTGRES_PASSWORD=ci-test-pw JWT_SECRET_KEY=ci-test-jwt-secret-key-min-32-chars API_KEY_SALT=ci-salt ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=StrongPassword123! GRAFANA_PASSWORD=ci-graf ORQUANTA_API_KEY=ci-key docker compose -f v4/infra/docker-compose.yml config -q
+      - name: npm audit (production dependencies, high+)
+        run: npm audit --omit=dev --audit-level=high
+
+  # ─── 5b. Combined live PostgreSQL 16 + Redis 7 + Celery Worker/Beat E2E ─────
+  live-staging-distributed:
+    name: Live Staging Stack (PG 16 + Redis 7 + Celery Worker/Beat)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -259,18 +260,30 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd="pg_isready -U orquanta -d orquanta_test"
-          --health-interval=10s
+          --health-interval=5s
           --health-timeout=5s
-          --health-retries=10
+          --health-retries=20
       redis:
         image: redis:7-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=5s
           --health-timeout=3s
-          --health-retries=10
+          --health-retries=20
+    env:
+      ENV: development
+      ORQUANTA_ENV: development
+      DATABASE_URL: postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test
+      POSTGRES_TEST_URL: postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test
+      REDIS_URL: redis://localhost:6379/0
+      REDIS_TEST_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/1
+      CELERY_ENABLED: 'true'
+      REQUIRE_DURABLE_QUEUE: 'true'
+      ORQUANTA_REQUIRE_INTEGRATION: '1'
+      ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK: 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
@@ -280,213 +293,114 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            v4/requirements.txt
-            requirements.txt
-            requirements_deploy.txt
+          cache-dependency-path: v4/requirements.txt
 
-      - name: Install dependencies
-        run: |
-          pip install -r v4/requirements.txt
-          pip install pytest pytest-cov pytest-asyncio pytest-mock
+      - name: Install pinned dependencies
+        run: pip install --no-cache-dir -r v4/requirements.txt
 
-      - name: Install PostgreSQL and Redis client tools
+      - name: Apply Alembic migrations to PostgreSQL 16
+        # env.py (protected) reads sqlalchemy.url from alembic.ini and does
+        # NOT read DATABASE_URL. Point the ini at the PostgreSQL service using
+        # a synchronous psycopg2 driver so `alembic upgrade head` migrates the
+        # real database instead of the static SQLite default.
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client redis-tools
+          python - <<'PY'
+          import os, re, pathlib
+          url = os.environ["DATABASE_URL"]
+          ini = pathlib.Path("alembic.ini")
+          text = ini.read_text(encoding="utf-8")
+          text = re.sub(r"(?m)^sqlalchemy\.url\s*=.*$", f"sqlalchemy.url = {url}", text)
+          ini.write_text(text, encoding="utf-8")
+          # Never print the URL (may contain credentials); show scheme only.
+          print("alembic sqlalchemy.url configured (scheme:", url.split("://", 1)[0] + ")")
+          PY
+          alembic -c alembic.ini upgrade head
 
-      - name: Wait for PostgreSQL to be ready
+      - name: Start Celery Worker and Beat, verify distributed round-trip
         run: |
-          for i in {1..30}; do
-            if pg_isready -h localhost -p 5432 -U orquanta -d orquanta_test >/dev/null 2>&1; then
-              echo "PostgreSQL is ready"
-              exit 0
+          celery -A v4.execution.celery_app worker --loglevel=info --concurrency=2 -Q orquanta.jobs,orquanta.ops > /tmp/celery-worker.log 2>&1 &
+          WORKER_PID=$!
+          celery -A v4.execution.celery_app beat --loglevel=info > /tmp/celery-beat.log 2>&1 &
+          BEAT_PID=$!
+          cleanup() {
+            kill $WORKER_PID $BEAT_PID 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 20); do
+            if celery -A v4.execution.celery_app inspect ping -t 3 >/dev/null 2>&1 && kill -0 $BEAT_PID 2>/dev/null; then
+              break
             fi
-            echo "Waiting for PostgreSQL... ($i/30)"
             sleep 2
           done
-          echo "PostgreSQL did not become ready in time"
-          exit 1
+          kill -0 $BEAT_PID 2>/dev/null || { echo "Celery Beat failed to stay running"; cat /tmp/celery-beat.log; exit 1; }
+          python -m v4.scripts.verify_staging_infra --timeout 30
+          python -m pytest v4/tests/test_live_distributed_e2e.py \
+            -p no:cacheprovider -v -rs --tb=long --junitxml=test-results-live-e2e.xml
+          # Stop live worker/beat BEFORE running destructive DB-drop / Redis-flush suites
+          kill $WORKER_PID $BEAT_PID 2>/dev/null || true
+          wait $WORKER_PID $BEAT_PID 2>/dev/null || true
 
-      - name: Wait for Redis to be ready
+      - name: Run destructive PG/Redis tests in isolated scratch DB & Redis namespace
         run: |
-          for i in {1..30}; do
-            if redis-cli -h localhost -p 6379 ping >/dev/null 2>&1; then
-              echo "Redis is ready"
-              exit 0
-            fi
-            echo "Waiting for Redis... ($i/30)"
-            sleep 2
-          done
-          echo "Redis did not become ready in time"
-          exit 1
-
-      - name: Copy and patch alembic.ini for migration access
-        run: |
-          cp ${{ github.workspace }}/alembic.ini ${{ github.workspace }}/v4/alembic.ini
-          sed -i 's|script_location = v4/alembic|script_location = alembic|' ${{ github.workspace }}/v4/alembic.ini
-
-      - name: Run cross-service integration tests
-        working-directory: ${{ github.workspace }}/v4
-        env:
-          POSTGRES_TEST_URL: ${{ env.POSTGRES_TEST_URL }}
-          REDIS_TEST_URL: ${{ env.REDIS_TEST_URL }}
-        run: |
-          # Run both integration test suites together to validate cross-service behavior
-          python -m pytest tests/test_postgresql_integration.py tests/test_redis_celery_integration.py \
-            -v \
-            --tb=long \
-            --junitxml=../test-results-cross-service.xml \
-            --cov=. \
-            --cov-report=xml:../coverage-cross-service.xml \
-            -p no:warnings \
-            --maxfail=0 \
-            -o junit_family=xunit2
-
-      - name: Upload cross-service test results
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
-        if: always()
-        with:
-          name: cross-service-integration-results
-          path: |
-            test-results-cross-service.xml
-            coverage-cross-service.xml
-          retention-days: 7
-
-  # ─── 5. Security: No Secrets in Logs ────────────────────────────────────────────
-  security-secrets-check:
-    name: Security — No Secrets in Logs
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-
-      - name: Scan for hardcoded secrets in test files
-        id: secrets-scan
-        run: |
-          # Secret scanner for CI — limited coverage, NOT a Gitleaks replacement.
-          # Detects six hardcoded secret categories only (OpenAI, AWS, GitHub PAT,
-          # GitHub secret, production PostgreSQL URL, production Redis URL). No entropy
-          # analysis, no key files, no generic detectors, no history scanning.
-          # Output format: FILE | CATEGORY | COUNT (no secret values printed).
-          python3 - <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-          from urllib.parse import urlparse
-
-          CATEGORIES = (
-              ("OPENAI_KEY", r"sk-[A-Za-z0-9]{48,}"),
-              ("AWS_KEY", r"AKIA[A-Z0-9]{16}"),
-              ("GITHUB_TOKEN", r"ghp_[A-Za-z0-9]{36}"),
-              ("GITHUB_SECRET", r"ghs_[A-Za-z0-9]{36}"),
-              ("PROD_POSTGRES_URL", r"postgresql://[^@\s]+:[^@\s]+@[^\s/?#]+"),
-              ("PROD_REDIS_URL", r"redis://[^@\s]+:[^@\s]+@[^\s/?#]+"),
-          )
-          LOCALHOST_HOSTNAMES = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
-          TEST_DIR = Path("v4/tests")
-
-
-          def _hostname_of(match_text):
-              """Return lower-cased hostname from a URL match.
-
-              Handles bracketed IPv6 literals (e.g. [::1], [2001:db8::1]).
-              Returns None for malformed URLs -- never silently localhost.
-              """
-              try:
-                  host = urlparse(match_text).hostname
-                  if host is not None:
-                      return host.lower()
-              except Exception:
-                  pass
-              m = re.search(r"@\[([^\]]+)\]", match_text)
-              if m:
-                  return m.group(1).lower()
-              return None
-
-
-          class ScannerError(Exception):
-              pass
-
-
-          def scan_file(path):
-              """Scan one Python file. Return [(category, count), ...].
-              Raise ScannerError on read or scanner error."""
-              try:
-                  text = path.read_text(encoding="utf-8", errors="replace")
-              except OSError as exc:
-                  raise ScannerError("failed to read {}: {}".format(path, exc)) from exc
-              findings = []
-              for category, pattern in CATEGORIES:
-                  try:
-                      regex = re.compile(pattern)
-                  except re.error as exc:
-                      raise ScannerError("invalid regex for {}: {}".format(category, exc)) from exc
-                  count = 0
-                  for match in regex.finditer(text):
-                      if category in ("PROD_POSTGRES_URL", "PROD_REDIS_URL"):
-                          hostname = _hostname_of(match.group(0)) or ""
-                          if hostname in LOCALHOST_HOSTNAMES:
-                              continue
-                      count += 1
-                  if count:
-                      findings.append((category, count))
-              return findings
-
-
-          def main():
-              try:
-                  root = Path(TEST_DIR)
-                  if not root.is_dir():
-                      raise ScannerError("test directory not found: {}".format(root))
-                  files = sorted(p for p in root.rglob("*.py") if p.is_file())
-                  total = 0
-                  for path in files:
-                      try:
-                          rel = path.relative_to(Path.cwd())
-                      except ValueError:
-                          rel = path
-                      try:
-                          found = scan_file(path)
-                      except ScannerError as exc:
-                          print("::error::{}".format(exc), file=sys.stderr)
-                          return 2
-                      for category, count in found:
-                          print("{} | {} | {}".format(rel, category, count))
-                          total += count
-                  if total:
-                      print("::error::Hardcoded secrets detected in test files ({} findings)".format(total), file=sys.stderr)
-                      return 1
-                  print("No hardcoded secrets found in test files.")
-                  return 0
-              except ScannerError as exc:
-                  print("::error::{}".format(exc), file=sys.stderr)
-                  return 2
-
-
-          if __name__ == "__main__":
-              sys.exit(main())
+          python - <<'PY'
+          import psycopg2
+          conn = psycopg2.connect("postgresql://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test")
+          conn.autocommit = True
+          cur = conn.cursor()
+          cur.execute("DROP DATABASE IF EXISTS orquanta_pg_scratch WITH (FORCE)")
+          cur.execute("CREATE DATABASE orquanta_pg_scratch")
+          conn.close()
+          PY
+          POSTGRES_TEST_URL=postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_pg_scratch \
+          DATABASE_URL=postgresql+psycopg2://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_pg_scratch \
+          REDIS_TEST_URL=redis://localhost:6379/2 \
+          REDIS_URL=redis://localhost:6379/2 \
+          python -m pytest v4/tests/test_postgresql_integration.py \
+            v4/tests/test_redis_celery_integration.py \
+            -p no:cacheprovider -v -rs --tb=long --junitxml=test-results-isolated-infra.xml
+          python - <<'PY'
+          import psycopg2
+          conn = psycopg2.connect("postgresql://orquanta:orquanta-dev-change-me@localhost:5432/orquanta_test")
+          conn.autocommit = True
+          conn.cursor().execute("DROP DATABASE IF EXISTS orquanta_pg_scratch WITH (FORCE)")
+          conn.close()
           PY
 
-      - name: Create artifact for summary job
-        if: always()
+      - name: Run staging durable flow & migration 008/009/010 regression suites
         run: |
-          echo "security-secrets-check completed" > security-secrets-check.txt
-          if [ "${{ steps.secrets-scan.outcome }}" = "failure" ]; then
-            echo "RESULT: FAILED - Secrets detected" >> security-secrets-check.txt
-          else
-            echo "RESULT: PASSED - No secrets found" >> security-secrets-check.txt
-          fi
+          python -m pytest v4/tests/test_staging_durable_flow.py \
+            v4/tests/test_durable_webhooks_schedules.py \
+            -p no:cacheprovider -v -rs --tb=long --junitxml=test-results-staging.xml
 
-      - name: Upload security check artifact
+      - name: Fail if any live staging test was skipped
+        run: |
+          python - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          total_tests = 0
+          total_skipped = 0
+          for xml_file in ("test-results-live-e2e.xml", "test-results-isolated-infra.xml", "test-results-staging.xml"):
+              root = ET.parse(xml_file).getroot()
+              suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+              total_tests += sum(int(s.get("tests", 0)) for s in suites)
+              total_skipped += sum(int(s.get("skipped", 0)) for s in suites)
+          print(f"executed={total_tests - total_skipped} skipped={total_skipped}")
+          sys.exit(1 if total_skipped or total_tests == 0 else 0)
+          PY
+
+      - name: Upload live staging results and Celery logs
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
         if: always()
         with:
-          name: security-secrets-check-results
-          path: security-secrets-check.txt
+          name: live-staging-distributed-results
+          path: |
+            test-results-live-e2e.xml
+            test-results-isolated-infra.xml
+            test-results-staging.xml
+            /tmp/celery-worker.log
+            /tmp/celery-beat.log
           retention-days: 7
 
-  # ─── 6. Summary ──────────────────────────────────────────────────────────────────
+  # ─── 6. Summary gate ─────────────────────────────────────────────────────────
   summary:
     name: Integration Test Summary
     runs-on: ubuntu-latest
@@ -494,74 +408,21 @@ jobs:
       - local-regression
       - postgresql-integration
       - redis-celery-integration
-      - cross-service-integration
-      - security-secrets-check
+      - security-scans
+      - frontend
+      - live-staging-distributed
     if: always()
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Download all test artifacts
-        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
-        with:
-          path: artifacts
-
-      - name: Print test summary
-        run: |
-          echo "=== ORQUANTA INTEGRATION TEST SUMMARY ==="
-          echo ""
-
-          # Local Regression
-          echo "Local Regression (SQLite):"
-          if [ -f artifacts/local-regression-results/test-results-local.xml ]; then
-            grep -E 'tests?=' artifacts/local-regression-results/test-results-local.xml | tail -1 || echo "  Results file exists"
-          else
-            echo "  SKIPPED/MISSING"
-          fi
-          echo ""
-
-          # PostgreSQL Integration
-          echo "PostgreSQL 16 Integration:"
-          if [ -f artifacts/postgresql-integration-results/test-results-pg.xml ]; then
-            grep -E 'tests?=' artifacts/postgresql-integration-results/test-results-pg.xml | tail -1 || echo "  Results file exists"
-          else
-            echo "  SKIPPED/MISSING"
-          fi
-          echo ""
-
-          # Redis/Celery Integration
-          echo "Redis 7 + Celery Integration:"
-          if [ -f artifacts/redis-celery-integration-results/test-results-redis.xml ]; then
-            grep -E 'tests?=' artifacts/redis-celery-integration-results/test-results-redis.xml | tail -1 || echo "  Results file exists"
-          else
-            echo "  SKIPPED/MISSING"
-          fi
-          echo ""
-
-          # Cross-Service Integration
-          echo "Cross-Service Integration (PG + Redis):"
-          if [ -f artifacts/cross-service-integration-results/test-results-cross-service.xml ]; then
-            grep -E 'tests?=' artifacts/cross-service-integration-results/test-results-cross-service.xml | tail -1 || echo "  Results file exists"
-          else
-            echo "  SKIPPED/MISSING"
-          fi
-          echo ""
-
-          # Security
-          echo "Security — No Secrets:"
-          if [ -f artifacts/security-secrets-check-results/security-secrets-check.txt ]; then
-            cat artifacts/security-secrets-check-results/security-secrets-check.txt
-          else
-            echo "  CHECK JOB OUTPUT"
-          fi
-          echo ""
-          echo "=== END SUMMARY ==="
-
-      - name: Fail if any REQUIRED test suite failed
+      - name: Fail if any required job did not succeed
         if: |
           needs.local-regression.result != 'success' ||
           needs.postgresql-integration.result != 'success' ||
           needs.redis-celery-integration.result != 'success' ||
-          needs.cross-service-integration.result != 'success' ||
-          needs.security-secrets-check.result != 'success'
+          needs.security-scans.result != 'success' ||
+          needs.frontend.result != 'success' ||
+          needs.live-staging-distributed.result != 'success'
         run: |
-          echo "::error::One or more REQUIRED integration test suites failed"
+          echo "::error::One or more required jobs failed"
           exit 1
+      - run: echo "All required jobs succeeded."
