@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Plus, RefreshCw, X, Check, Trash2 } from 'lucide-react'
 import { useAuth } from '../App.jsx'
 import { API } from '../api.js'
-import { Card, Button, Badge, Stat, PageHeader, EmptyState } from '../components/ui.jsx'
+import { Card, Button, Badge, Stat, PageHeader, EmptyState, Modal, ConfirmDialog } from '../components/ui.jsx'
 
 const STATUS_TONE = {
   queued: 'warning', pending_approval: 'warning', pending: 'warning', running: 'success',
@@ -246,14 +246,8 @@ export default function JobManager() {
       </Card>
 
       {/* New job modal */}
-      {showForm && (
-        <div className="oq-scrim" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setShowForm(false)}>
-          <Card style={{ width: '100%', maxWidth: 520, padding: 24, background: 'var(--oq-surface)' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
-              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>Create GPU Job</h3>
-              <Button size="sm" variant="ghost" onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></Button>
-            </div>
-            <form id="job-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <Modal open={showForm} onClose={() => setShowForm(false)} title={<h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>Create GPU Job</h3>}>
+        <form id="job-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
                 <label className="oq-label" htmlFor="job-intent">Intent / Description</label>
                 <textarea id="job-intent" className="oq-input" style={{ minHeight: 80, padding: '10px 13px', height: 'auto' }} placeholder="e.g. Train ResNet-50 on ImageNet"
@@ -293,61 +287,51 @@ export default function JobManager() {
                 </Button>
               </div>
             </form>
-          </Card>
-        </div>
-      )}
+      </Modal>
 
       {/* Confirm destructive action */}
-      {confirm && (
-        <div className="oq-scrim" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setConfirm(null)}>
-          <Card style={{ width: '100%', maxWidth: 420, padding: 24, background: 'var(--oq-surface)' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '1rem', fontWeight: 600 }}>
-              {confirm.action === 'cancel' ? 'Cancel this job?' : 'Retry this job?'}
-            </h3>
-            <p style={{ margin: '0 0 18px', fontSize: '0.875rem', color: 'var(--oq-text-2)' }}>
-              {confirm.action === 'cancel'
-                ? 'This will terminate the running workload and stop billing for it. This cannot be undone.'
-                : 'This will re-queue the job for execution. It may incur additional compute cost.'}
-            </p>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <Button onClick={() => setConfirm(null)}>Keep job</Button>
-              <Button variant={confirm.action === 'cancel' ? 'danger' : 'primary'} onClick={runConfirmed}>
-                {confirm.action === 'cancel' ? 'Cancel job' : 'Retry job'}
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
+      <ConfirmDialog
+        open={!!confirm}
+        title={confirm?.action === 'cancel' ? 'Cancel this job?' : 'Retry this job?'}
+        message={confirm?.action === 'cancel'
+          ? 'This will terminate the running workload and stop billing for it. This cannot be undone.'
+          : 'This will re-queue the job for execution. It may incur additional compute cost.'}
+        confirmLabel={confirm?.action === 'cancel' ? 'Cancel job' : 'Retry job'}
+        cancelLabel="Keep job"
+        tone={confirm?.action === 'cancel' ? 'danger' : 'primary'}
+        onConfirm={runConfirmed}
+        onCancel={() => setConfirm(null)}
+      />
 
       {/* Job detail modal */}
-      {selectedJob && (
-        <div className="oq-scrim" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setSelectedJob(null)}>
-          <Card style={{ width: '100%', maxWidth: 520, padding: 24, background: 'var(--oq-surface)' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div>
-                <h3 className="oq-mono" style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600 }}>{selectedJob.job_id}</h3>
-                <div style={{ marginTop: 6 }}><Badge tone={STATUS_TONE[selectedJob.status] || 'default'}>{selectedJob.status}</Badge> {selectedJob.provider ? `· ${selectedJob.provider}` : ''}</div>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => setSelectedJob(null)} aria-label="Close"><X size={18} /></Button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8125rem', color: 'var(--oq-text-2)' }}>
-              <div><strong style={{ color: 'var(--oq-text)' }}>Intent:</strong> {selectedJob.intent || '—'}</div>
-              <div><strong style={{ color: 'var(--oq-text)' }}>Execution Mode:</strong> <span className="oq-mono">{selectedJob.metadata?.execution_mode || '—'}</span></div>
-              <div><strong style={{ color: 'var(--oq-text)' }}>GPU:</strong> {selectedJob.gpu_count || 0}× {selectedJob.gpu_type || '—'}</div>
-              <div><strong style={{ color: 'var(--oq-text)' }}>Cost USD:</strong> ${Number(selectedJob.cost_usd || 0).toFixed(4)}</div>
-              <div><strong style={{ color: 'var(--oq-text)' }}>Instance ID:</strong> <span className="oq-mono">{selectedJob.instance_id || 'Unassigned'}</span></div>
-              {(selectedJob.error || selectedJob.error_message) && (
-                <div style={{ padding: 8, borderRadius: 8, background: 'var(--oq-danger-soft)', color: 'var(--oq-danger)' }}>{selectedJob.error || selectedJob.error_message}</div>
-              )}
-              {Array.isArray(selectedJob.log_lines) && selectedJob.log_lines.length > 0 && (
-                <pre className="oq-mono" style={{ padding: 10, borderRadius: 8, background: 'var(--oq-bg)', color: 'var(--oq-text-2)', fontSize: 11, maxHeight: 176, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
-                  {selectedJob.log_lines.join('\n')}
-                </pre>
-              )}
-            </div>
-          </Card>
-        </div>
-      )}
+      <Modal
+        open={!!selectedJob}
+        onClose={() => setSelectedJob(null)}
+        title={selectedJob ? (
+          <div>
+            <h3 className="oq-mono" style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600 }}>{selectedJob.job_id}</h3>
+            <div style={{ marginTop: 6 }}><Badge tone={STATUS_TONE[selectedJob.status] || 'default'}>{selectedJob.status}</Badge> {selectedJob.provider ? `· ${selectedJob.provider}` : ''}</div>
+          </div>
+        ) : null}
+      >
+        {selectedJob && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8125rem', color: 'var(--oq-text-2)' }}>
+            <div><strong style={{ color: 'var(--oq-text)' }}>Intent:</strong> {selectedJob.intent || '—'}</div>
+            <div><strong style={{ color: 'var(--oq-text)' }}>Execution Mode:</strong> <span className="oq-mono">{selectedJob.metadata?.execution_mode || '—'}</span></div>
+            <div><strong style={{ color: 'var(--oq-text)' }}>GPU:</strong> {selectedJob.gpu_count || 0}× {selectedJob.gpu_type || '—'}</div>
+            <div><strong style={{ color: 'var(--oq-text)' }}>Cost USD:</strong> ${Number(selectedJob.cost_usd || 0).toFixed(4)}</div>
+            <div><strong style={{ color: 'var(--oq-text)' }}>Instance ID:</strong> <span className="oq-mono">{selectedJob.instance_id || 'Unassigned'}</span></div>
+            {(selectedJob.error || selectedJob.error_message) && (
+              <div style={{ padding: 8, borderRadius: 8, background: 'var(--oq-danger-soft)', color: 'var(--oq-danger)' }}>{selectedJob.error || selectedJob.error_message}</div>
+            )}
+            {Array.isArray(selectedJob.log_lines) && selectedJob.log_lines.length > 0 && (
+              <pre className="oq-mono" style={{ padding: 10, borderRadius: 8, background: 'var(--oq-bg)', color: 'var(--oq-text-2)', fontSize: 11, maxHeight: 176, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
+                {selectedJob.log_lines.join('\n')}
+              </pre>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }
