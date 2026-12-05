@@ -497,6 +497,12 @@ _DB_FILE = os.getenv("ORQUANTA_SQLITE_PATH", "./orquanta_local.db") if not _USE_
 def _get_db():
     """Return a database connection  -  PostgreSQL in prod, SQLite in dev."""
     if _USE_PG:
+        # Import lazily: _USE_PG may be toggled at runtime (e.g. live PG tests)
+        # after this module was imported in SQLite mode, so the module-level
+        # import guard above may not have bound ``psycopg2``.
+        import psycopg2
+        import psycopg2.extras
+
         # connect_timeout=10 prevents startup hang on cross-region connections
         conn = psycopg2.connect(
             _libpq_dsn(_DATABASE_URL),
