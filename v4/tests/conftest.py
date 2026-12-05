@@ -64,7 +64,6 @@ _patch_module_db("v4.database.workspace_persistence", _db_path)
 _patch_module_db("v4.database.persistence", _db_path)
 _patch_module_db("v4.database.rag_persistence", _db_path)
 _patch_module_db("v4.inference.byok_manager", _db_path)
-_patch_module_db("v4.inference.gateway_db", _db_path)
 _patch_module_db("v4.execution.job_db", _db_path)
 _patch_module_db("v4.inference.deployment_store", _db_path)
 
