@@ -1,6 +1,7 @@
 import { SkeletonStatGrid, SkeletonCard } from '../components/Skeleton.jsx'
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
+import { API } from '../api.js';
 
 const PLANS = [
   {
@@ -76,13 +77,13 @@ export default function BillingPage() {
 
     fetchSubscription();
     // Check if Stripe is configured on the backend
-    fetch('/api/v1/billing/plans', { headers: { Authorization: `Bearer ${getToken()}` } })
+    fetch(`${API}/api/v1/billing/plans`, { headers: { Authorization: `Bearer ${getToken()}` } })
       .then(r => r.ok ? r.json() : null)
       .then(data => { if (data?.stripe_enabled) setStripeReady(true) })
-      .catch(() => {});
+      .catch(() => { });
 
     // Fetch real billing/usage history from API
-    fetch('/api/v1/jobs?status=completed&limit=10', {
+    fetch(`${API}/api/v1/jobs?status=completed&limit=10`, {
       headers: { Authorization: `Bearer ${getToken()}` },
     })
       .then(r => r.ok ? r.json() : { jobs: [] })
@@ -101,7 +102,7 @@ export default function BillingPage() {
   async function fetchSubscription() {
     setLoading(true);
     try {
-      const r = await fetch('/api/v1/billing/subscription', {
+      const r = await fetch(`${API}/api/v1/billing/subscription`, {
         headers: { Authorization: `Bearer ${getToken()}` },
       });
       if (r.ok) {
@@ -123,7 +124,7 @@ export default function BillingPage() {
 
     setCheckoutLoading(planId);
     try {
-      const r = await fetch('/api/v1/billing/checkout', {
+      const r = await fetch(`${API}/api/v1/billing/checkout`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${getToken()}`,
@@ -131,21 +132,16 @@ export default function BillingPage() {
         },
         body: JSON.stringify({
           plan: planId,
-          success_url: window.location.origin + '/app/billing?success=true',
-          cancel_url: window.location.origin + '/app/billing?cancelled=true',
+          success_url: window.location.origin + '/billing?success=true',
+          cancel_url: window.location.origin + '/billing?cancelled=true',
         }),
       });
-      const data = await r.json();
-      if (data.checkout_url) {
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.checkout_url) {
         window.location.href = data.checkout_url;
-      } else if (data.demo_mode || data.message) {
-        // Demo mode "" Stripe not configured yet, simulate trial activation
-        setMessage(` 14-day free trial activated for the ${planId.charAt(0).toUpperCase() + planId.slice(1)} plan! You'll be charged after the trial ends. Add STRIPE_SECRET_KEY to enable real billing.`);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (r.status === 404 || r.status === 422) {
-        setMessage(` Trial started! Connect Stripe in settings to enable billing. Plan: ${planId}`);
       } else {
-        setMessage('Checkout unavailable. Please try again or contact support@orquanta.com');
+        setMessage(data.detail || 'Stripe billing is not configured on this server. Set STRIPE_SECRET_KEY to enable checkout.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
       setMessage('Checkout failed. Please try again.');
@@ -156,13 +152,15 @@ export default function BillingPage() {
 
   async function handleManageSubscription() {
     try {
-      const r = await fetch('/api/v1/billing/portal', {
+      const r = await fetch(`${API}/api/v1/billing/portal`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${getToken()}` },
       });
-      const data = await r.json();
-      if (data.portal_url) {
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.portal_url) {
         window.location.href = data.portal_url;
+      } else {
+        setMessage(data.detail || 'Billing portal unavailable — Stripe may not be configured.');
       }
     } catch (err) {
       setMessage('Could not open billing portal.');
@@ -175,12 +173,16 @@ export default function BillingPage() {
   if (loading) return (
     <div style={{ padding: '2rem', maxWidth: 1100, margin: '0 auto' }}>
       <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
-        <div style={{ height: 40, width: '50%', margin: '0 auto 16px', borderRadius: 8,
+        <div style={{
+          height: 40, width: '50%', margin: '0 auto 16px', borderRadius: 8,
           background: 'linear-gradient(90deg,rgba(99,102,241,0.08) 25%,rgba(99,102,241,0.15) 50%,rgba(99,102,241,0.08) 75%)',
-          backgroundSize: '400% 100%', animation: 'shimmer 1.6s linear infinite' }} />
-        <div style={{ height: 16, width: '40%', margin: '0 auto', borderRadius: 6,
+          backgroundSize: '400% 100%', animation: 'shimmer 1.6s linear infinite'
+        }} />
+        <div style={{
+          height: 16, width: '40%', margin: '0 auto', borderRadius: 6,
           background: 'linear-gradient(90deg,rgba(0,0,0,0.04) 25%,rgba(0,0,0,0.08) 50%,rgba(0,0,0,0.04) 75%)',
-          backgroundSize: '400% 100%', animation: 'shimmer 1.6s linear infinite' }} />
+          backgroundSize: '400% 100%', animation: 'shimmer 1.6s linear infinite'
+        }} />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 24 }}>
         <SkeletonCard rows={6} />
@@ -229,11 +231,11 @@ export default function BillingPage() {
         }}>
           <span style={{ fontSize: '1.2rem', flexShrink: 0 }}> </span>
           <div>
-            <span style={{ color: '#fbbf24', fontWeight: 700 }}>Payment gateway not yet connected. </span>
+            <span style={{ color: '#fbbf24', fontWeight: 700 }}>Billing gateway not configured. </span>
             <span style={{ color: '#94a3b8' }}>
-              Plans are visible and trials can be started. To enable real billing, add{' '}
+              Plans are preview-only and checkout is disabled. Usage metering remains active; configure{' '}
               <code style={{ background: 'rgba(255,255,255,0.06)', padding: '1px 6px', borderRadius: 4, fontSize: '0.85rem', color: '#e2e8f0' }}>STRIPE_SECRET_KEY</code>{' '}
-              to your environment variables.
+              to enable live subscriptions.
             </span>
           </div>
         </div>
@@ -341,7 +343,7 @@ export default function BillingPage() {
                 fontWeight: 700,
                 color: 'var(--text-primary)',
               }}>
-                " Current Plan
+                Current Plan
               </div>
             )}
 
@@ -381,8 +383,8 @@ export default function BillingPage() {
                   fontSize: '0.875rem',
                 }}>
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0, marginTop: 2 }}>
-                    <circle cx="7" cy="7" r="6" stroke="#10b981" strokeWidth="1.5"/>
-                    <path d="M4.5 7l1.75 1.75L9.5 5.5" stroke="#10b981" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    <circle cx="7" cy="7" r="6" stroke="#10b981" strokeWidth="1.5" />
+                    <path d="M4.5 7l1.75 1.75L9.5 5.5" stroke="#10b981" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                   {f}
                 </li>
@@ -391,21 +393,23 @@ export default function BillingPage() {
 
             <button
               onClick={() => handleSubscribe(plan.id)}
-              disabled={checkoutLoading === plan.id || isActivePlan(plan.id)}
+              disabled={checkoutLoading === plan.id || isActivePlan(plan.id) || (!stripeReady && plan.id !== 'enterprise')}
               style={{
                 width: '100%',
                 padding: '0.875rem',
                 borderRadius: '10px',
                 fontWeight: 700,
                 fontSize: '0.95rem',
-                cursor: isActivePlan(plan.id) ? 'default' : 'pointer',
+                cursor: (isActivePlan(plan.id) || (!stripeReady && plan.id !== 'enterprise')) ? 'not-allowed' : 'pointer',
                 border: isActivePlan(plan.id) ? '1px solid rgba(16,185,129,0.5)' : 'none',
                 background: isActivePlan(plan.id)
                   ? 'rgba(16, 185, 129, 0.3)'
-                  : plan.popular
-                    ? 'linear-gradient(135deg, #6366f1, #a855f7)'
-                    : 'rgba(99, 102, 241, 0.2)',
-                color: isActivePlan(plan.id) ? '#10b981' : 'white',
+                  : (!stripeReady && plan.id !== 'enterprise')
+                    ? 'rgba(100, 116, 139, 0.25)'
+                    : plan.popular
+                      ? 'linear-gradient(135deg, #6366f1, #a855f7)'
+                      : 'rgba(99, 102, 241, 0.2)',
+                color: isActivePlan(plan.id) ? '#10b981' : (!stripeReady && plan.id !== 'enterprise') ? '#94a3b8' : 'white',
                 opacity: checkoutLoading === plan.id ? 0.7 : 1,
                 transition: 'all 0.2s',
               }}
@@ -416,7 +420,9 @@ export default function BillingPage() {
                   ? 'Current Plan'
                   : plan.id === 'enterprise'
                     ? 'Contact Sales'
-                    : `Start Free Trial`}
+                    : !stripeReady
+                      ? 'Billing Not Configured'
+                      : 'Start Free Trial'}
             </button>
           </div>
         ))}

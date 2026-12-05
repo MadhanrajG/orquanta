@@ -177,7 +177,7 @@ function AuthProvider({ children }) {
         localStorage.removeItem('orquanta_token')
         localStorage.removeItem('orquanta_user')
         // Navigate to landing page
-        window.location.href = '/app/'
+        window.location.href = '/'
     }
 
     useEffect(() => {

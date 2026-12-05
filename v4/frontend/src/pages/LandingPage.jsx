@@ -156,11 +156,11 @@ const PRICING_TIERS = [
 
 const FOOTER_LINKS = {
     Product: [
-        { label: 'GPU Cloud', href: '/app/gpu' },
-        { label: 'Inference API', href: '/app/inference' },
-        { label: 'Model Hub', href: '/app/models' },
-        { label: 'Agent Console', href: '/app/agents' },
-        { label: 'Workflows', href: '/app/studio' },
+        { label: 'GPU Cloud', href: '/gpu' },
+        { label: 'Inference API', href: '/inference' },
+        { label: 'Model Hub', href: '/models' },
+        { label: 'Agent Console', href: '/agents' },
+        { label: 'Workflows', href: '/studio' },
         { label: 'Pricing', href: '#pricing' },
     ],
     Developers: [
