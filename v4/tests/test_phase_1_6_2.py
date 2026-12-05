@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import pytest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock
 
@@ -24,6 +25,9 @@ from alembic.config import Config
 from alembic import command
 
 from v4.execution import job_db, tasks
+from v4.tests.test_helpers import patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("patch_all_db_modules")
 
 
 def _make_temp_db() -> tuple[str, str]:

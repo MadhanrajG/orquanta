@@ -24,6 +24,8 @@ Works in MOCK MODE with zero credentials for demo/development.
 from __future__ import annotations
 
 import asyncio
+import decimal
+import itertools
 import logging
 import os
 import time
@@ -33,6 +35,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 logger = logging.getLogger("orquanta.execution.pipeline")
+
+from ..security.policy_engine import get_enforcer, Decision, ApprovalRequiredError
 
 # -- Mock mode when no real credentials ---------------------------------------
 PIPELINE_MOCK = os.getenv("USE_REAL_PROVIDERS", "false").lower() != "true"
@@ -48,6 +52,7 @@ PROVIDER_EXEC_MODE: dict[str, str] = {
     "gcp": "ssh",
     "azure": "ssh",
     "coreweave": "ssh",
+    "local": "local",
 }
 
 
@@ -56,14 +61,18 @@ PROVIDER_EXEC_MODE: dict[str, str] = {
 # ------------------------------------------------------------------------------
 
 class JobStatus:
-    QUEUED      = "queued"
-    PROVISIONING = "provisioning"
-    BOOTING     = "booting"
-    RUNNING     = "running"
-    COMPLETING  = "completing"
-    COMPLETED   = "completed"
-    FAILED      = "failed"
-    CANCELLED   = "cancelled"
+    QUEUED           = "queued"
+    PENDING_APPROVAL = "pending_approval"
+    PROVISIONING     = "provisioning"
+    BOOTING          = "booting"
+    RUNNING          = "running"
+    COMPLETING       = "completing"
+    COMPLETED        = "completed"
+    FAILED           = "failed"
+    CANCELLED        = "cancelled"
+
+
+_JOB_SEQ = itertools.count(1)
 
 
 @dataclass
@@ -74,6 +83,7 @@ class PipelineJob:
     intent: str
     gpu_type: str
     gpu_count: int
+    organization_id: str | None = None
     provider: str = "runpod"
     region: str = "US-TX-3"
     instance_id: str = ""
@@ -94,11 +104,13 @@ class PipelineJob:
     log_lines: list[str] = field(default_factory=list)
     error: str | None = None
     metadata: dict = field(default_factory=dict)
+    _created_seq: int = field(default_factory=lambda: next(_JOB_SEQ), repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "job_id": self.job_id,
             "user_id": self.user_id,
+            "organization_id": self.organization_id,
             "intent": self.intent,
             "gpu_type": self.gpu_type,
             "gpu_count": self.gpu_count,
@@ -225,9 +237,13 @@ class JobPipeline:
         """Send a real-time event to all connected WebSocket clients."""
         if self._ws_broadcast:
             try:
+                job = self._jobs.get(job_id) if hasattr(self, "_jobs") else None
                 await self._ws_broadcast({
                     "type": "job_event",
                     "job_id": job_id,
+                    # Scopes delivery to the owning tenant; untagged events are
+                    # never sent for jobs (fail closed to a non-matching org).
+                    "organization_id": (getattr(job, "organization_id", None) or "__unowned__"),
                     "event": event,
                     "data": data,
                     "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -250,6 +266,7 @@ class JobPipeline:
         max_cost_usd: float = 50.0,
         max_runtime_minutes: float = 120.0,
         tags: dict | None = None,
+        organization_id: str | None = None,
     ) -> PipelineJob:
         """
         Submit and execute a GPU job end-to-end.
@@ -257,27 +274,153 @@ class JobPipeline:
         Returns the PipelineJob immediately (QUEUED state).
         Execution runs in a background asyncio task.
         Clients should poll GET /jobs/{job_id} or subscribe to WebSocket.
+
+        Tenant isolation: organization_id is stored on the job and enforced
+        on all subsequent get/cancel operations.
+
+        Policy enforcement: the GPU provisioning policy (p-gpu-spend-limit)
+        is evaluated before any job record is created. DENY blocks submission;
+        REQUIRE_APPROVAL marks the job pending_approval.
         """
         job_id = f"job-{uuid.uuid4().hex[:12]}"
+
+        # --- Policy & cost approval gate at the execution boundary -------------
+        enforcer = get_enforcer()
+        tenant_id = organization_id or user_id
+        policy_result = None
+        needs_approval = False
+        approval_reason = ""
+        try:
+            policy_result = enforcer.enforce(
+                actor_id=user_id,
+                actor_type="human",
+                tenant_id=tenant_id,
+                resource_type="gpu",
+                resource_id=job_id,
+                action="provision",
+                context={
+                    "estimated_cost_usd": max_cost_usd,
+                    "tenant_budget_usd": float(os.getenv("SAFETY_MAX_DAILY_SPEND_USD", "5000.0")),
+                    "gpu_type": gpu_type,
+                    "gpu_count": gpu_count,
+                    "provider_preference": provider_preference,
+                },
+                raise_on_deny=True,
+            )
+            if policy_result and policy_result.decision == Decision.REQUIRE_APPROVAL:
+                needs_approval = True
+                approval_reason = policy_result.reason
+        except ApprovalRequiredError as exc:
+            needs_approval = True
+            policy_result = getattr(exc, "result", None)
+            approval_reason = str(exc)
+        except Exception:
+            # If enforcement itself fails, fail closed — no job created
+            raise
+
+        # Enforce SafetyGovernor emergency stop + auto-approve cost limit
+        from ..agents.safety_governor import EmergencyStop, get_governor
+        gov = get_governor()
+        if gov.is_stopped:
+            raise EmergencyStop(
+                f"System halted by SafetyGovernor emergency stop: {gov._stop_reason or 'active'}."
+            )
+        req_hi = os.getenv("REQUIRE_HIGH_COST_APPROVAL", "true").lower() != "false"
+        if (
+            not needs_approval
+            and req_hi
+            and (provider_preference or "").lower() != "local"
+            and float(max_cost_usd) > float(gov.auto_approve_limit)
+        ):
+            needs_approval = True
+            approval_reason = (
+                f"Job budget ${float(max_cost_usd):.2f} exceeds SafetyGovernor auto-approve limit "
+                f"(${gov.auto_approve_limit:.2f})."
+            )
+
         job = PipelineJob(
             job_id=job_id,
             user_id=user_id,
+            organization_id=organization_id,
             intent=intent,
             script=script,
             gpu_type=gpu_type,
             gpu_count=gpu_count,
+            status=JobStatus.PENDING_APPROVAL if needs_approval else JobStatus.QUEUED,
             metadata={
                 "max_cost_usd": max_cost_usd,
                 "max_runtime_minutes": max_runtime_minutes,
+                "provider_preference": provider_preference,
                 "tags": tags or {},
+                "approval_required": needs_approval,
+                "approval_reason": approval_reason or None,
+                "policy_decision": (
+                    {
+                        "decision": policy_result.decision.value,
+                        "policy_id": policy_result.policy_id,
+                        "reason": policy_result.reason,
+                    }
+                    if policy_result else None
+                ),
             },
         )
         self._jobs[job_id] = job
         self._save(job)
+        try:
+            from ..api.prometheus_metrics import record_job_submitted
+            record_job_submitted(gpu_type=gpu_type, provider=job.provider)
+        except Exception:
+            pass
+        if needs_approval:
+            logger.warning(f"[Pipeline] Job {job_id} BLOCKED pending admin approval: {approval_reason}")
+            return job
+
         logger.info(f"[Pipeline] Job {job_id} queued: {intent[:60]} ({gpu_count}x{gpu_type})")
 
         # Execute in background (non-blocking)
         asyncio.create_task(self._execute(job, provider_preference, max_cost_usd, max_runtime_minutes))
+        return job
+
+    async def _execute_durable(self, task_kwargs: dict) -> PipelineJob | None:
+        """
+        Execute a durable job from task kwargs (called by durable_pipeline asyncio fallback).
+
+        Creates a PipelineJob from the submitted task kwargs and runs it through
+        the standard _execute() pipeline. Used when Celery/Redis is unavailable
+        and the asyncio fallback path is used.
+
+        Args:
+            task_kwargs: Dict with job_id, intent, gpu_type, gpu_count, script,
+                provider_preference, max_cost_usd, max_runtime_minutes, tags.
+
+        Returns:
+            The PipelineJob, or None if execution failed before job creation.
+        """
+        job_id = task_kwargs["job_id"]
+        job = PipelineJob(
+            job_id=job_id,
+            user_id=task_kwargs.get("user_id", ""),
+            organization_id=task_kwargs.get("organization_id"),
+            intent=task_kwargs["intent"],
+            script=task_kwargs.get("script", ""),
+            gpu_type=task_kwargs.get("gpu_type", "H100"),
+            gpu_count=task_kwargs.get("gpu_count", 1),
+            metadata={
+                "max_cost_usd": task_kwargs.get("max_cost_usd", 50.0),
+                "max_runtime_minutes": task_kwargs.get("max_runtime_minutes", 120.0),
+                "tags": task_kwargs.get("tags", {}),
+            },
+        )
+        self._jobs[job_id] = job
+        self._save(job)
+        logger.info(f"[Pipeline] Durable job {job_id} queued via asyncio fallback")
+
+        await self._execute(
+            job,
+            task_kwargs.get("provider_preference"),
+            task_kwargs.get("max_cost_usd", 50.0),
+            task_kwargs.get("max_runtime_minutes", 120.0),
+        )
         return job
 
     # --------------------------------------------------------------------------
@@ -356,23 +499,37 @@ class JobPipeline:
             job.status = JobStatus.COMPLETING
             duration = time.time() - t0
             job.duration_seconds = duration
-            job.cost_usd = (duration / 3600) * hourly_rate * job.gpu_count
+            # Decimal-safe monetary calculation: duration(hr) × hourly_rate × gpu_count
+            duration_hr = decimal.Decimal(str(duration)) / decimal.Decimal("3600")
+            rate = decimal.Decimal(str(hourly_rate))
+            count = decimal.Decimal(str(job.gpu_count))
+            job.cost_usd = float((duration_hr * rate * count).quantize(decimal.Decimal("0.000001")))
             job.completed_at = datetime.now(timezone.utc).isoformat()
 
             await self._deduct_billing(job)
 
             # -- STEP 5: Terminate instance ------------------------------------
-            if instance_id and not PIPELINE_MOCK:
+            if instance_id and (provider_name == "local" or not PIPELINE_MOCK):
                 await self._terminate(provider_name, instance_id)
 
             # -- STEP 6: Mark complete -----------------------------------------
-            job.status = JobStatus.COMPLETED if exit_code == 0 else JobStatus.FAILED
-            if exit_code != 0:
-                job.error = f"Job failed with exit code {exit_code}"
+            if job.status != JobStatus.CANCELLED:
+                job.status = JobStatus.COMPLETED if exit_code == 0 else JobStatus.FAILED
+                if exit_code != 0:
+                    job.error = f"Job failed with exit code {exit_code}"
             self._save(job)
 
             event_type = "job_completed" if exit_code == 0 else "job_failed"
             self._fire_webhook(job, event_type)
+            try:
+                from ..api.prometheus_metrics import record_job_completed
+                record_job_completed(
+                    gpu_type=job.gpu_type,
+                    provider=job.provider,
+                    status=job.status,
+                )
+            except Exception:
+                pass
 
             await self._broadcast(job.job_id, "completed", {
                 "status": job.status,
@@ -402,6 +559,11 @@ class JobPipeline:
             job.duration_seconds = time.time() - t0
             self._save(job)
             self._fire_webhook(job, "job_failed")
+            try:
+                from ..api.prometheus_metrics import record_job_completed
+                record_job_completed(gpu_type=job.gpu_type, provider=job.provider, status=JobStatus.FAILED)
+            except Exception:
+                pass
             logger.error(f"[Pipeline] {job.job_id} pipeline error: {exc}", exc_info=True)
             await self._broadcast(job.job_id, "error", {"error": str(exc), "status": "failed"})
             # Best-effort terminate even on error
@@ -420,16 +582,49 @@ class JobPipeline:
     ) -> tuple[str, str, str, float, str]:
         """Select provider and spin up GPU pod. Returns (provider, instance_id, ip, $/hr, region)."""
 
+        if provider_preference and provider_preference.lower() == "local":
+            from ..providers.local_provider import LocalGPUProvider
+            local_prov = getattr(self, "_local_provider", None)
+            if local_prov is None:
+                local_prov = LocalGPUProvider()
+                self._local_provider = local_prov
+            inst = await local_prov.spin_up(
+                gpu_type=job.gpu_type,
+                gpu_count=job.gpu_count,
+                region="localhost",
+                tags={"orquanta_job": job.job_id, "user_id": job.user_id},
+            )
+            raw_info = inst.raw or {}
+            is_gpu_exec = bool(raw_info.get("is_gpu_execution"))
+            job.gpu_type = inst.gpu_type
+            job.gpu_count = inst.gpu_count
+            job.metadata["execution_mode"] = raw_info.get("execution_mode", "local_cuda_gpu" if is_gpu_exec else "local_cpu")
+            job.metadata["is_gpu_execution"] = is_gpu_exec
+            job.metadata["is_real"] = True
+            job.metadata["cuda_available"] = bool(raw_info.get("cuda_available"))
+            job.metadata["nvidia_driver_detected"] = bool(raw_info.get("nvidia_driver_detected"))
+            job.metadata["torch_version"] = raw_info.get("torch_version")
+            job.metadata["torch_cuda_build"] = raw_info.get("torch_cuda_build")
+            job.metadata["cpu_cores"] = raw_info.get("cpu_cores")
+            job.metadata["ram_gb"] = raw_info.get("ram_gb")
+            job.metadata["gpu_execution_unavailable_reason"] = raw_info.get("gpu_execution_unavailable_reason")
+            return "local", inst.instance_id, "127.0.0.1", 0.0, "localhost"
+
         if PIPELINE_MOCK or not any([RUNPOD_API_KEY, os.getenv("LAMBDA_LABS_API_KEY")]):
-            # Mock mode  -  return realistic fake instance
+            # Dry-run simulated mode (no cloud keys configured)
             import random
             provider = provider_preference or "runpod"
             mock_id = f"rp-mock-{uuid.uuid4().hex[:10]}"
             mock_ip = f"172.20.{random.randint(1,254)}.{random.randint(1,254)}"
             rates = {"H100": 2.49, "A100": 1.44, "RTX 4090": 0.74, "T4": 0.26}
             rate = rates.get(job.gpu_type, 1.44)
-            logger.info(f"[Pipeline] MOCK provision: {provider}/{mock_id} @ ${rate}/hr")
+            job.metadata["execution_mode"] = "simulated_no_provider_keys"
+            job.metadata["is_real"] = False
+            logger.info(f"[Pipeline] MOCK provision (no cloud keys): {provider}/{mock_id} @ ${rate}/hr")
             return provider, mock_id, mock_ip, rate, "US-TX-3"
+
+        job.metadata["execution_mode"] = "real_cloud_gpu"
+        job.metadata["is_real"] = True
 
         # Real provisioning via ProviderRouter
         from ..providers.provider_router import get_router
@@ -493,7 +688,24 @@ class JobPipeline:
         log_callback: Callable,
         max_runtime_minutes: float,
     ) -> tuple[int, str, str, float, float]:
-        """Execute the job script via SSH (real) or simulate (mock)."""
+        """Execute the job script locally, via SSH (real), or simulated dry-run."""
+
+        if job.provider == "local":
+            local_prov = getattr(self, "_local_provider", None)
+            if local_prov is None:
+                from ..providers.local_provider import LocalGPUProvider
+                local_prov = LocalGPUProvider()
+                self._local_provider = local_prov
+            timeout_s = max(5, min(int(max_runtime_minutes * 60), 300))
+            log_callback(job.job_id, "stdout", f"[local] Executing bounded workload on host ({job.gpu_type})...")
+            code, out, err = await local_prov.run_local_script(job.instance_id, job.script or "", timeout_s=timeout_s)
+            for line in (out or "").splitlines():
+                log_callback(job.job_id, "stdout", line)
+            for line in (err or "").splitlines():
+                log_callback(job.job_id, "stderr", line)
+            metrics = await local_prov.get_metrics(job.instance_id)
+            peak_mem = max((m.memory_used_gb for m in metrics), default=0.0)
+            return code, out, err, 0.0, peak_mem
 
         if PIPELINE_MOCK or not host_ip:
             return await self._mock_run(job, log_callback)
@@ -688,6 +900,15 @@ echo "[OrQuanta] Job completed at $(date -u)"
 
     async def _terminate(self, provider_name: str, instance_id: str) -> None:
         """Terminate the GPU instance to stop billing."""
+        if provider_name == "local":
+            try:
+                local_prov = getattr(self, "_local_provider", None)
+                if local_prov is not None:
+                    ok = await local_prov.terminate(instance_id)
+                    logger.info(f"[Pipeline] Terminated local/{instance_id} (ok={ok})")
+            except Exception as exc:
+                logger.error(f"[Pipeline] Local terminate error for {instance_id}: {exc}")
+            return
         try:
             from ..providers.provider_router import get_router
             router = get_router()
@@ -703,21 +924,49 @@ echo "[OrQuanta] Job completed at $(date -u)"
     # CRUD / state queries
     # --------------------------------------------------------------------------
 
-    def get_job(self, job_id: str) -> PipelineJob | None:
-        return self._jobs.get(job_id)
+    def get_job(self, job_id: str, organization_id: str | None = None) -> PipelineJob | None:
+        """
+        Retrieve a job by ID with tenant isolation.
 
-    def list_jobs(self, user_id: str | None = None, status: str | None = None) -> list[dict]:
+        If organization_id is provided, the job must belong to that
+        organization; otherwise None is returned (rejecting cross-tenant access).
+        """
+        job = self._jobs.get(job_id)
+        if not job:
+            return None
+        if organization_id is not None and job.organization_id != organization_id:
+            return None
+        return job
+
+    def list_jobs(
+        self,
+        user_id: str | None = None,
+        organization_id: str | None = None,
+        status: str | None = None,
+    ) -> list[dict]:
         jobs = list(self._jobs.values())
         if user_id:
             jobs = [j for j in jobs if j.user_id == user_id]
+        if organization_id:
+            jobs = [j for j in jobs if j.organization_id == organization_id]
         if status:
             jobs = [j for j in jobs if j.status == status]
-        return [j.to_dict() for j in sorted(jobs, key=lambda j: j.created_at, reverse=True)]
+        return [
+            j.to_dict()
+            for j in sorted(jobs, key=lambda j: (j.created_at, getattr(j, "_created_seq", 0)), reverse=True)
+        ]
 
-    async def cancel_job(self, job_id: str, user_id: str | None = None) -> dict:
+    async def cancel_job(
+        self,
+        job_id: str,
+        user_id: str | None = None,
+        organization_id: str | None = None,
+    ) -> dict:
         job = self._jobs.get(job_id)
         if not job:
             return {"error": "job_not_found"}
+        if organization_id is not None and job.organization_id != organization_id:
+            return {"error": "unauthorized"}
         if user_id and job.user_id != user_id:
             return {"error": "unauthorized"}
         if job.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED):
@@ -726,12 +975,67 @@ echo "[OrQuanta] Job completed at $(date -u)"
         job.status = JobStatus.CANCELLED
         job.error = "Cancelled by user"
         job.completed_at = datetime.now(timezone.utc).isoformat()
+        self._save(job)
 
-        # Terminate instance if running
-        if job.instance_id and not PIPELINE_MOCK:
+        # Terminate instance if running (always terminate local subprocesses cleanly too)
+        if job.instance_id and (job.provider == "local" or not PIPELINE_MOCK):
             asyncio.create_task(self._terminate(job.provider, job.instance_id))
 
         return {"job_id": job_id, "status": "cancelled"}
+
+    async def approve_job(
+        self,
+        job_id: str,
+        approver_id: str,
+    ) -> dict[str, Any]:
+        """Approve a pending_approval job and dispatch execution."""
+        job = self._jobs.get(job_id)
+        if not job:
+            return {"error": "job_not_found"}
+        if job.status != JobStatus.PENDING_APPROVAL:
+            return {"error": "not_pending_approval", "status": job.status}
+
+        job.status = JobStatus.QUEUED
+        job.metadata["approved_by"] = approver_id
+        job.metadata["approved_at"] = datetime.now(timezone.utc).isoformat()
+        self._save(job)
+
+        provider_pref = job.metadata.get("provider_preference")
+        max_cost = float(job.metadata.get("max_cost_usd", 50.0))
+        max_runtime = float(job.metadata.get("max_runtime_minutes", 120.0))
+        asyncio.create_task(self._execute(job, provider_pref, max_cost, max_runtime))
+        return {"job_id": job_id, "status": job.status, "approved_by": approver_id}
+
+    async def retry_job(
+        self,
+        job_id: str,
+        user_id: str,
+        organization_id: str | None = None,
+    ) -> PipelineJob | dict[str, Any]:
+        """Retry a failed or cancelled job as a fresh PipelineJob preserving lineage."""
+        orig = self._jobs.get(job_id)
+        if not orig:
+            return {"error": "job_not_found"}
+        if organization_id is not None and orig.organization_id != organization_id:
+            return {"error": "unauthorized"}
+        if orig.status not in (JobStatus.FAILED, JobStatus.CANCELLED):
+            return {"error": "not_retryable", "status": orig.status}
+
+        tags = dict(orig.metadata.get("tags") or {})
+        tags["retried_from"] = orig.job_id
+        provider_pref = orig.metadata.get("provider_preference") or (orig.provider if orig.provider == "local" else None)
+        return await self.submit_job(
+            user_id=user_id,
+            organization_id=orig.organization_id,
+            intent=orig.intent,
+            script=orig.script,
+            gpu_type=orig.gpu_type,
+            gpu_count=orig.gpu_count,
+            provider_preference=provider_pref,
+            max_cost_usd=float(orig.metadata.get("max_cost_usd", 50.0)),
+            max_runtime_minutes=float(orig.metadata.get("max_runtime_minutes", 120.0)),
+            tags=tags,
+        )
 
     def get_stats(self) -> dict:
         jobs = list(self._jobs.values())

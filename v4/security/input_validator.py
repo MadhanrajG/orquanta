@@ -17,11 +17,13 @@ being processed by any agent or stored in the database.
 from __future__ import annotations
 
 import html
+import ipaddress
 import logging
 import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 logger = logging.getLogger("orquanta.security.input_validator")
 
@@ -80,15 +82,72 @@ SCRIPT_INJECTION_PATTERNS = [
     re.compile(r"vbscript\s*:", re.I),
 ]
 
-# SSRF-dangerous URLs
-SSRF_PATTERNS = [
-    re.compile(r"https?://(?:169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200)", re.I),
-    re.compile(r"https?://(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|::1)", re.I),
-    re.compile(r"https?://(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)", re.I),
-    re.compile(r"file://", re.I),
-    re.compile(r"ftp://", re.I),
-    re.compile(r"gopher://", re.I),
+# SSRF-protected network ranges (applied consistently to IPv4 and IPv6)
+# These are checked by parsing the URL hostname and testing against
+# the ipaddress module — no fragile regex on raw URL strings.
+SSRF_IP_NETWORKS = [
+    ipaddress.ip_network("127.0.0.0/8"),      # IPv4 loopback
+    ipaddress.ip_network("0.0.0.0/8"),         # IPv4 unspecified
+    ipaddress.ip_network("10.0.0.0/8"),        # IPv4 private
+    ipaddress.ip_network("172.16.0.0/12"),     # IPv4 private
+    ipaddress.ip_network("192.168.0.0/16"),    # IPv4 private
+    ipaddress.ip_network("169.254.0.0/16"),    # IPv4 link-local (AWS metadata)
+    ipaddress.ip_network("::1/128"),           # IPv6 loopback
+    ipaddress.ip_network("::/128"),            # IPv6 unspecified
+    ipaddress.ip_network("fe80::/10"),         # IPv6 link-local
+    ipaddress.ip_network("fc00::/7"),          # IPv6 unique-local
+    ipaddress.ip_network("::ffff:0:0/96"),     # IPv4-mapped IPv6
 ]
+
+# Metadata service hostnames (blocked by name as well as IP)
+SSRF_HOSTNAMES = [
+    "169.254.169.254",
+    "metadata.google.internal",
+    "100.100.100.200",
+]
+
+# Allowed URL schemes (HTTP, HTTPS, WebSocket)
+ALLOWED_SCHEMES = {"http", "https", "ws", "wss"}
+
+# Dangerous schemes (always blocked)
+DANGEROUS_SCHEMES = {"file", "ftp", "gopher", "dict", "tftp", "ldap", "jar", "netdoc"}
+
+
+def _is_ssrf_target(hostname: str | None) -> bool:
+    """Return True if the hostname resolves to a blocked network range.
+
+    Handles:
+    - IPv4 literals (127.0.0.1, 10.0.0.1, etc.)
+    - IPv6 literals in brackets ([::1], [fe80::1], [2001:db8::1])
+    - IPv4-mapped IPv6 (::ffff:127.0.0.1)
+    - DNS hostnames (not blocked by IP — DNS resolution handled separately)
+    """
+    if hostname is None:
+        return False
+
+    # Strip brackets from IPv6 literals: [::1] -> ::1
+    host = hostname.strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+
+    # Check against known metadata hostnames
+    if host.lower() in SSRF_HOSTNAMES:
+        return True
+
+    # Try parsing as IP address
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        # Not a literal IP — could be a DNS hostname.
+        # DNS resolution is handled separately by callers.
+        return False
+
+    # Check against blocked networks
+    for net in SSRF_IP_NETWORKS:
+        if addr in net:
+            return True
+
+    return False
 
 # Dangerous shell metacharacters in filenames / commands
 SHELL_METACHAR_PATTERN = re.compile(r"[;&|`$(){}\[\]<>!#*?~^]")
@@ -190,17 +249,51 @@ class InputValidator:
 
     @classmethod
     def validate_url(cls, url: str) -> ValidationResult:
-        """Validate a URL — block SSRF targets."""
+        """Validate a URL — block SSRF targets and dangerous schemes.
+
+        Uses urllib.parse.urlparse for proper URL parsing (correctly handles
+        bracketed IPv6 authorities like http://[::1]:8000/path) and the
+        ipaddress module for network range checks (consistent IPv4 + IPv6).
+        """
         threats = []
         clean = url.strip()[:MAX_URL_LEN]
-        for pattern in SSRF_PATTERNS:
-            if pattern.search(clean):
-                threats.append(f"SSRF_RISK: {pattern.pattern[:40]}")
-        if not re.match(r"^https?://", clean):
+
+        # Parse the URL
+        try:
+            parsed = urlparse(clean)
+        except Exception:
+            threats.append("URL_PARSE_ERROR")
+            return ValidationResult(
+                clean="", is_safe=False, threats_detected=threats, was_modified=True
+            )
+
+        # Validate scheme
+        scheme = parsed.scheme.lower()
+        if scheme in DANGEROUS_SCHEMES:
+            threats.append(f"DANGEROUS_SCHEME: {scheme}")
+        elif scheme not in ALLOWED_SCHEMES:
             threats.append("INVALID_URL_SCHEME")
+
+        # SSRF check on hostname (legacy literal check + canonical static checks
+        # shared with the network-boundary guard in security/safe_http.py).
+        if _is_ssrf_target(parsed.hostname):
+            threats.append(f"SSRF_RISK: {parsed.hostname}")
+        elif scheme in ALLOWED_SCHEMES:
+            from .safe_http import UnsafeDestination, check_url_static
+            http_equiv = {"ws": "http", "wss": "https"}.get(scheme, scheme)
+            try:
+                check_url_static(http_equiv + clean[len(scheme):])
+            except UnsafeDestination as exc:
+                threats.append(f"SSRF_RISK: {exc}")
+
+        # Reject URLs with no host (for network schemes)
+        if scheme in ALLOWED_SCHEMES and not parsed.hostname:
+            threats.append("MISSING_HOST")
+
         if threats:
             logger.warning(f"[InputValidator] URL BLOCKED — {threats}: {clean[:80]}")
             clean = ""
+
         return ValidationResult(
             clean=clean, is_safe=not bool(threats),
             threats_detected=threats, was_modified=(clean != url),

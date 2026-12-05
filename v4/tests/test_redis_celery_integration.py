@@ -31,6 +31,8 @@ from datetime import datetime, timezone
 
 import pytest
 
+from v4.tests.test_helpers import alembic_config, integration_required, redact_url
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 # ── Skip if Redis is not available ───────────────────────────────────────────
@@ -48,8 +50,8 @@ except Exception:
     redis_available = False
 
 skip_no_redis = pytest.mark.skipif(
-    not redis_available,
-    reason=f"Redis not available at {REDIS_TEST_URL} (install via: docker compose -f docker-compose.dev.yml up redis)",
+    not redis_available and not integration_required(),
+    reason=f"Redis not available at {redact_url(REDIS_TEST_URL)} (install via: docker compose -f docker-compose.dev.yml up redis)",
 )
 
 
@@ -208,6 +210,9 @@ class TestNoDuplicateBilling:
         # is identical on PostgreSQL via UNIQUE constraint on idempotency_key)
         tmpdir = tempfile.mkdtemp(prefix="orquanta_redis_idem_")
         db_path = os.path.join(tmpdir, "idem_test.db")
+        _orig_db_file = getattr(job_db, "_DB_FILE", None)
+        _orig_use_pg = getattr(job_db, "USE_PG", False)
+        _orig_ph = getattr(job_db, "PH", "?")
         try:
             job_db._DB_FILE = db_path
             job_db.USE_PG = False
@@ -215,7 +220,7 @@ class TestNoDuplicateBilling:
 
             from alembic.config import Config
             from alembic import command
-            cfg = Config("alembic.ini")
+            cfg = alembic_config()
             cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
             command.upgrade(cfg, "head")
 
@@ -237,6 +242,10 @@ class TestNoDuplicateBilling:
             )
             assert job1["id"] == job2["id"], "Same idempotency key must return same job (no duplicate)"
         finally:
+            if _orig_db_file is not None:
+                job_db._DB_FILE = _orig_db_file
+            job_db.USE_PG = _orig_use_pg
+            job_db.PH = _orig_ph
             import shutil
             shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -256,3 +265,11 @@ class TestHardExecutionTimeout:
         vto = celery_app.conf.broker_transport_options.get("visibility_timeout", 0)
         assert soft < hard, f"soft limit {soft} must be < hard limit {hard}"
         assert hard < vto, f"hard limit {hard} must be < visibility_timeout {vto}"
+
+
+
+def test_integration_service_reachable():
+    """Fails (never skips) in CI when ORQUANTA_REQUIRE_INTEGRATION=1 and Redis is down."""
+    if not integration_required() and not redis_available:
+        pytest.skip("Redis not available and integration not required")
+    assert redis_available, "Redis service required for this job is not reachable"

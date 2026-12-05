@@ -23,12 +23,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Callable
 
+import paramiko
+
 logger = logging.getLogger("orquanta.execution.job_runner")
 
 SSH_KEY_PATH = os.getenv("SSH_PRIVATE_KEY_PATH", os.path.expanduser("~/.ssh/orquanta_key"))
 SSH_USER = os.getenv("SSH_DEFAULT_USER", "ubuntu")
 SSH_CONNECT_TIMEOUT = int(os.getenv("SSH_CONNECT_TIMEOUT", "120"))  # seconds
 SSH_PORT = int(os.getenv("SSH_PORT", "22"))
+SSH_KNOWN_HOSTS_PATH = os.getenv("SSH_KNOWN_HOSTS_PATH", os.path.expanduser("~/.ssh/known_hosts"))
 
 
 @dataclass
@@ -65,6 +68,21 @@ class JobResult:
         }
 
 
+class RejectUnknownHostKeyPolicy(paramiko.MissingHostKeyPolicy):
+    """Host key policy that rejects any host not present in known_hosts.
+
+    Fails closed: SSH connections to hosts without a pre-registered host key
+    are refused, preventing man-in-the-middle attacks.
+    """
+
+    def missing_host_key(self, client, hostname, key):
+        raise paramiko.SSHException(
+            f"SSH host key verification failed for {hostname}: "
+            f"host key not found in known_hosts ({SSH_KNOWN_HOSTS_PATH}). "
+            f"Add the host key manually before connecting."
+        )
+
+
 class SSHClient:
     """Async SSH client wrapping Paramiko for GPU instance interactions."""
 
@@ -77,7 +95,6 @@ class SSHClient:
 
     async def connect(self, timeout: int = SSH_CONNECT_TIMEOUT) -> None:
         """Establish SSH connection with retry logic."""
-        import paramiko
         deadline = time.time() + timeout
         last_exc = None
 
@@ -85,7 +102,8 @@ class SSHClient:
             try:
                 loop = asyncio.get_event_loop()
                 client = paramiko.SSHClient()
-                client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+                client.load_host_keys(SSH_KNOWN_HOSTS_PATH)
+                client.set_missing_host_key_policy(RejectUnknownHostKeyPolicy())
 
                 private_key = paramiko.RSAKey.from_private_key_file(self.key_path)
 

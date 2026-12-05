@@ -103,6 +103,9 @@ class GCPProvider(BaseGPUProvider):
         self._monitoring = None
         self._project = GCP_PROJECT
 
+    def _active_project(self) -> str:
+        return os.getenv("GCP_PROJECT_ID", "").strip() or self._project
+
     def _get_compute(self):
         """Lazily initialise GCP compute client."""
         if self._compute is None:
@@ -141,7 +144,8 @@ class GCPProvider(BaseGPUProvider):
     # ------------------------------------------------------------------
 
     async def is_available(self) -> bool:
-        if not self._project:
+        project = self._active_project()
+        if not project:
             return False
         try:
             loop = asyncio.get_event_loop()
@@ -150,7 +154,7 @@ class GCPProvider(BaseGPUProvider):
             from google.cloud import compute_v1
             zones_client = compute_v1.ZonesClient()
             await loop.run_in_executor(None, lambda: list(
-                zones_client.list(project=self._project, max_results=1)
+                zones_client.list(project=project, max_results=1)
             ))
             return True
         except Exception as exc:
@@ -160,7 +164,8 @@ class GCPProvider(BaseGPUProvider):
     @with_retry(max_attempts=3, base_delay=2.0)
     async def list_instances(self, region: str | None = None) -> list[GPUInstance]:
         """List all OrQuanta-managed GCP GPU instances."""
-        if not self._project:
+        project = self._active_project()
+        if not project:
             return []
         loop = asyncio.get_event_loop()
         instances: list[GPUInstance] = []
@@ -172,7 +177,7 @@ class GCPProvider(BaseGPUProvider):
             zones_to_check = self._region_to_zones(region or GCP_DEFAULT_REGION)
             for zone in zones_to_check:
                 raw_list = await loop.run_in_executor(None, lambda z=zone: list(
-                    compute.list(project=self._project, zone=z,
+                    compute.list(project=project, zone=z,
                                  filter='labels.managedby="orquanta" AND status="RUNNING"')
                 ))
                 for vm in raw_list:
@@ -215,7 +220,7 @@ class GCPProvider(BaseGPUProvider):
         spec = GCP_GPU_MAP.get(gpu_type)
         if not spec:
             raise ProviderPermanentError(f"GPU type '{gpu_type}' not supported on GCP.")
-        if not self._project:
+        if not self._active_project():
             raise ProviderPermanentError("GCP_PROJECT_ID not configured.")
 
         region = region or GCP_DEFAULT_REGION

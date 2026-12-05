@@ -68,31 +68,44 @@ class LambdaLabsProvider(BaseGPUProvider):
     (returns mock/demo responses).
     """
 
+    PROVIDER_NAME = "lambda"
     provider_name = "lambda"
     display_name  = "Lambda Labs"
+    SUPPORTED_GPU_TYPES = ["H100", "A100", "A100-80G", "A10", "A10G"]
+    REGIONS = REGIONS
+    _GPU_ALIASES = {
+        "H100": "gpu_1x_h100_pcie",
+        "A100": "gpu_1x_a100",
+        "A100-80G": "gpu_1x_a100_sxm4",
+        "A10": "gpu_1x_a10",
+        "A10G": "gpu_1x_a10",
+    }
 
     def __init__(self) -> None:
-        self._key = LAMBDA_API_KEY
+        super().__init__()
+        self._key = os.getenv("LAMBDA_LABS_API_KEY", "") or LAMBDA_API_KEY
         self._client: httpx.AsyncClient | None = None
         self._instance_cache: dict[str, dict] = {}   # instance_id -> meta
         self._price_cache:    dict[str, float] = {}  # "type:region" -> $/hr
+        self._cached_types:   list[dict[str, Any]] = []
         self._price_cache_ts: float = 0.0
+
+    def _active_key(self) -> str:
+        return os.getenv("LAMBDA_LABS_API_KEY", "").strip() or self._key
 
     # --- HTTP client ----------------------------------------------------------
 
     def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            headers = {
-                "Authorization": f"Bearer {self._key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            }
-            self._client = httpx.AsyncClient(
-                base_url=LAMBDA_API_BASE,
-                headers=headers,
-                timeout=30.0,
-            )
-        return self._client
+        headers = {
+            "Authorization": f"Bearer {self._active_key()}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        return httpx.AsyncClient(
+            base_url=LAMBDA_API_BASE,
+            headers=headers,
+            timeout=30.0,
+        )
 
     async def _get(self, path: str, params: dict | None = None) -> dict:
         async with self._get_client() as client:
@@ -113,7 +126,7 @@ class LambdaLabsProvider(BaseGPUProvider):
 
     async def is_available(self) -> bool:
         """Return True if the Lambda Labs API is reachable and key is valid."""
-        if not self._key:
+        if not self._active_key():
             logger.warning("[LambdaLabs] LAMBDA_LABS_API_KEY not set  -  using mock mode")
             return False
         try:
@@ -203,15 +216,15 @@ class LambdaLabsProvider(BaseGPUProvider):
         return prices
 
     async def get_metrics(self, instance_id: str, region: str | None = None):
-        """Fetch GPU metrics  -  Lambda Labs API doesn't expose them directly."""
+        """Fetch GPU metrics — Lambda Labs API doesn't expose telemetry directly (SSH polling required)."""
         from v4.providers.base_provider import GPUMetrics
-        return GPUMetrics(
+        return [GPUMetrics(
             instance_id=instance_id,
             provider="lambda",
             gpu_utilization_pct=0.0,
             memory_used_gb=0.0,
             memory_total_gb=80.0,
-        )
+        )]
 
     async def get_instance_types(self) -> list[dict[str, Any]]:
         """
@@ -220,11 +233,10 @@ class LambdaLabsProvider(BaseGPUProvider):
         memory_gib, storage_gib, price_cents_per_hour, regions_available.
         """
         import time
-        if time.monotonic() - self._price_cache_ts < 300 and self._price_cache:
-            # Return cached (5-minute TTL)
-            return self._build_type_list_from_cache()
+        if time.monotonic() - self._price_cache_ts < 300 and self._cached_types:
+            return list(self._cached_types)
 
-        if not self._key:
+        if not self._active_key():
             return self._mock_instance_types()
 
         try:
@@ -243,28 +255,29 @@ class LambdaLabsProvider(BaseGPUProvider):
                 specs["display_name"] = display
                 price_cents = specs.get("price_cents_per_hour", 0)
                 specs["price_usd_per_hour"] = price_cents / 100.0
-                # Cache price
                 for region in regions_with_capacity:
                     self._price_cache[f"{name}:{region}"] = price_cents / 100.0
                 types.append(specs)
 
             self._price_cache_ts = time.monotonic()
+            self._cached_types = types
             types.sort(key=lambda x: x.get("price_cents_per_hour", 999999))
             logger.info(f"[LambdaLabs] Fetched {len(types)} instance types")
             return types
         except Exception as exc:
             logger.warning(f"[LambdaLabs] get_instance_types failed: {exc}")
-            return self._mock_instance_types()
+            return []
 
     async def get_gpu_price(self, gpu_type: str, region: str) -> float:
         """Return USD per hour for gpu_type in region. 0.0 if unavailable."""
-        cache_key = f"{gpu_type}:{region}"
+        canonical = self._GPU_ALIASES.get(gpu_type, gpu_type)
+        cache_key = f"{canonical}:{region}"
         if cache_key in self._price_cache:
             return self._price_cache[cache_key]
 
         types = await self.get_instance_types()
         for t in types:
-            if t["name"] == gpu_type and region in t.get("regions_available", []):
+            if t["name"] in (canonical, gpu_type) and region in t.get("regions_available", []):
                 price = t.get("price_usd_per_hour", 0.0)
                 self._price_cache[cache_key] = price
                 return price
@@ -272,7 +285,7 @@ class LambdaLabsProvider(BaseGPUProvider):
 
     async def list_running_instances(self) -> list[dict[str, Any]]:
         """Return all currently running instances on this account."""
-        if not self._key:
+        if not self._active_key():
             return []
         try:
             data = await self._get("/instances")
@@ -288,16 +301,17 @@ class LambdaLabsProvider(BaseGPUProvider):
         Launch a new GPU instance. Returns ProvisionedInstance.
         If API unavailable, returns a mock instance for demo mode.
         """
-        if not self._key:
+        if not self._active_key():
             return self._mock_provision(config)
 
-        # Find an available region for this GPU type
+        # Resolve alias (e.g. "H100" -> "gpu_1x_h100_pcie")
+        canonical_type = self._GPU_ALIASES.get(config.gpu_type, config.gpu_type)
         types = await self.get_instance_types()
         target_type = None
         chosen_region = config.region or ""
 
         for t in types:
-            if t["name"] == config.gpu_type:
+            if t["name"] in (canonical_type, config.gpu_type):
                 if chosen_region and chosen_region in t.get("regions_available", []):
                     target_type = t
                     break
@@ -317,7 +331,7 @@ class LambdaLabsProvider(BaseGPUProvider):
 
         payload = {
             "region_name": chosen_region,
-            "instance_type_name": config.gpu_type,
+            "instance_type_name": target_type["name"],
             "ssh_key_names": [ssh_key_name],
             "quantity": 1,
         }
@@ -365,7 +379,7 @@ class LambdaLabsProvider(BaseGPUProvider):
 
     async def terminate_instance(self, instance_id: str) -> bool:
         """Terminate an instance. Returns True on success."""
-        if not self._key:
+        if not self._active_key():
             logger.info(f"[LambdaLabs] Mock terminate {instance_id}")
             return True
 
@@ -387,7 +401,7 @@ class LambdaLabsProvider(BaseGPUProvider):
 
     async def get_instance_status(self, instance_id: str) -> dict[str, Any]:
         """Fetch current instance status from the API."""
-        if not self._key:
+        if not self._active_key():
             return {"id": instance_id, "status": "running"}
         try:
             data = await self._get(f"/instances/{instance_id}")
@@ -395,23 +409,6 @@ class LambdaLabsProvider(BaseGPUProvider):
         except Exception as exc:
             logger.warning(f"[LambdaLabs] get_instance_status {instance_id}: {exc}")
             return {"id": instance_id, "status": "unknown"}
-
-    async def get_metrics(self, instance_id: str) -> GpuMetrics:
-        """
-        Lambda Labs doesn't expose GPU metrics via API.
-        Metrics must be fetched via SSH from nvidia-smi.
-        Returns an empty metrics object  -  caller should use SSH polling.
-        """
-        return GpuMetrics(
-            instance_id=instance_id,
-            gpu_utilization_pct=0.0,
-            memory_utilization_pct=0.0,
-            temp_celsius=0.0,
-            power_watts=0.0,
-            timestamp=datetime.now(timezone.utc).isoformat(),
-            source="lambda_api",
-            note="Lambda Labs API doesn't expose GPU metrics. Use SSH + nvidia-smi.",
-        )
 
     async def execute_command(self, instance_id: str, command: str) -> CommandResult:
         """

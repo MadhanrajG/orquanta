@@ -37,6 +37,23 @@ def _use_real_providers() -> bool:
     return os.getenv("USE_REAL_PROVIDERS", "false").lower() == "true"
 
 
+def _provider_has_credentials(name: str) -> bool:
+    """Return True if a cloud GPU provider has explicit runtime credentials configured."""
+    if name == "local":
+        return True
+    if name == "gcp":
+        return bool(os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip() or os.getenv("GCP_PROJECT_ID", "").strip())
+    env_map = {
+        "runpod": "RUNPOD_API_KEY",
+        "lambda": "LAMBDA_LABS_API_KEY",
+        "coreweave": "COREWEAVE_API_KEY",
+        "aws": "AWS_ACCESS_KEY_ID",
+        "azure": "AZURE_SUBSCRIPTION_ID",
+    }
+    var = env_map.get(name, "")
+    return bool(var and os.getenv(var, "").strip())
+
+
 @dataclass
 class RoutingDecision:
     """Record of a provider routing decision for audit trail."""
@@ -152,14 +169,22 @@ class ProviderRouter:
         regions: list[str] | None = None,
         timeout_s: float = 8.0,
     ) -> list[SpotPrice]:
-        """Fetch spot prices from ALL providers in parallel and return sorted list."""
-        # In demo mode, always return full 5-provider mock data
+        """Fetch spot prices from providers in parallel and return sorted list."""
+        # In demo mode, return reference mock pricing unless explicitly real-mode
         if not _use_real_providers():
             return self._mock_prices(gpu_type, regions)
 
+        configured_providers = {
+            name: provider
+            for name, provider in self._providers.items()
+            if name != "local" and _provider_has_credentials(name)
+        }
+        if not configured_providers:
+            return []
+
         tasks = {
             name: asyncio.create_task(provider.get_spot_prices(gpu_type, regions))
-            for name, provider in self._providers.items()
+            for name, provider in configured_providers.items()
         }
         all_prices: list[SpotPrice] = []
 
@@ -174,10 +199,6 @@ class ProviderRouter:
                     all_prices.extend(prices)
                 except Exception as exc:
                     logger.debug(f"[Router] Price fetch failed for {name}: {exc}")
-
-        # If no real prices, generate mock data for demo
-        if not all_prices:
-            all_prices = self._mock_prices(gpu_type, regions)
 
         return sorted(all_prices, key=lambda p: p.current_price_usd_hr)
 

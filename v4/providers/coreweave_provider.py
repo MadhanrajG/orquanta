@@ -33,6 +33,18 @@ CW_NAMESPACE = os.getenv("COREWEAVE_NAMESPACE", "tenant-orquanta")
 CW_KUBE_API = os.getenv("COREWEAVE_KUBE_API", "https://k8s.ord1.coreweave.com")
 CW_BASE_URL = "https://api.coreweave.com/v1"
 
+
+def _cw_api_key() -> str:
+    return os.getenv("COREWEAVE_API_KEY", "").strip() or CW_API_KEY
+
+
+def _cw_namespace() -> str:
+    return os.getenv("COREWEAVE_NAMESPACE", "").strip() or CW_NAMESPACE
+
+
+def _cw_kube_api() -> str:
+    return os.getenv("COREWEAVE_KUBE_API", "").strip() or CW_KUBE_API
+
 # CoreWeave GPU catalog with current pricing (2026 pricing)
 CW_GPU_CATALOG: dict[str, dict[str, Any]] = {
     "H100": {
@@ -109,13 +121,14 @@ class CoreWeaveProvider(BaseGPUProvider):
 
     async def is_available(self) -> bool:
         """Ping CoreWeave API."""
-        if not CW_API_KEY:
+        api_key = _cw_api_key()
+        if not api_key:
             return False
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(
                     f"{CW_BASE_URL}/regions",
-                    headers={"Authorization": f"Bearer {CW_API_KEY}"},
+                    headers={"Authorization": f"Bearer {api_key}"},
                 )
                 return resp.status_code < 500
         except Exception as exc:
@@ -125,16 +138,17 @@ class CoreWeaveProvider(BaseGPUProvider):
     @with_retry(max_attempts=3, base_delay=2.0)
     async def list_instances(self, region: str | None = None) -> list[GPUInstance]:
         """List CoreWeave instances via Kubernetes pods with orquanta label."""
-        if not CW_API_KEY:
+        api_key = _cw_api_key()
+        if not api_key:
             return []
         t0 = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 # Query Kubernetes pods with managedby=orquanta label
                 resp = await client.get(
-                    f"{CW_KUBE_API}/api/v1/namespaces/{CW_NAMESPACE}/pods",
+                    f"{_cw_kube_api()}/api/v1/namespaces/{_cw_namespace()}/pods",
                     headers={
-                        "Authorization": f"Bearer {CW_API_KEY}",
+                        "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
                     },
                     params={"labelSelector": "managedby=orquanta"},
@@ -183,7 +197,8 @@ class CoreWeaveProvider(BaseGPUProvider):
         spec = CW_GPU_CATALOG.get(gpu_type)
         if not spec:
             raise ProviderPermanentError(f"GPU type '{gpu_type}' not available on CoreWeave.")
-        if not CW_API_KEY:
+        api_key = _cw_api_key()
+        if not api_key:
             raise ProviderPermanentError("COREWEAVE_API_KEY not configured.")
 
         region = region or "ORD1"
@@ -200,7 +215,7 @@ class CoreWeaveProvider(BaseGPUProvider):
             "kind": "Pod",
             "metadata": {
                 "name": pod_name,
-                "namespace": CW_NAMESPACE,
+                "namespace": _cw_namespace(),
                 "labels": all_labels,
             },
             "spec": {
@@ -239,9 +254,9 @@ class CoreWeaveProvider(BaseGPUProvider):
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.post(
-                    f"{CW_KUBE_API}/api/v1/namespaces/{CW_NAMESPACE}/pods",
+                    f"{_cw_kube_api()}/api/v1/namespaces/{_cw_namespace()}/pods",
                     headers={
-                        "Authorization": f"Bearer {CW_API_KEY}",
+                        "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
                     },
                     content=json.dumps(pod_manifest),
@@ -283,12 +298,15 @@ class CoreWeaveProvider(BaseGPUProvider):
     @with_retry(max_attempts=3, base_delay=1.0)
     async def terminate(self, instance_id: str, region: str | None = None) -> bool:
         """Delete a CoreWeave pod."""
+        api_key = _cw_api_key()
+        if not api_key:
+            return False
         t0 = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 resp = await client.delete(
-                    f"{CW_KUBE_API}/api/v1/namespaces/{CW_NAMESPACE}/pods/{instance_id}",
-                    headers={"Authorization": f"Bearer {CW_API_KEY}"},
+                    f"{_cw_kube_api()}/api/v1/namespaces/{_cw_namespace()}/pods/{instance_id}",
+                    headers={"Authorization": f"Bearer {api_key}"},
                 )
                 success = resp.status_code in (200, 202, 204, 404)
                 self._record_call("terminate", region or "ORD1", (time.monotonic() - t0) * 1000, success)
@@ -303,13 +321,16 @@ class CoreWeaveProvider(BaseGPUProvider):
     @with_retry(max_attempts=3, base_delay=1.0)
     async def get_metrics(self, instance_id: str, region: str | None = None) -> list[GPUMetrics]:
         """Get GPU metrics from CoreWeave metrics endpoint (Prometheus format)."""
+        api_key = _cw_api_key()
+        if not api_key:
+            return []
         t0 = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 # CoreWeave exposes per-pod DCGM metrics via the metrics server
                 resp = await client.get(
                     f"{CW_BASE_URL}/pods/{instance_id}/metrics",
-                    headers={"Authorization": f"Bearer {CW_API_KEY}"},
+                    headers={"Authorization": f"Bearer {api_key}"},
                 )
                 resp.raise_for_status()
                 data = resp.json()
@@ -362,17 +383,32 @@ class CoreWeaveProvider(BaseGPUProvider):
 
     async def check_availability(self, gpu_type: str, region: str = "ORD1") -> dict[str, Any]:
         """Real-time availability check for a GPU type in a region."""
-        if not CW_API_KEY:
-            return {"available": True, "count": 10, "gpu_type": gpu_type, "region": region}
+        api_key = _cw_api_key()
+        if not api_key:
+            return {
+                "available": False,
+                "count": 0,
+                "gpu_type": gpu_type,
+                "region": region,
+                "is_live": False,
+                "reason": "COREWEAVE_API_KEY not configured",
+            }
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.get(
                     f"{CW_BASE_URL}/availability",
-                    headers={"Authorization": f"Bearer {CW_API_KEY}"},
+                    headers={"Authorization": f"Bearer {api_key}"},
                     params={"gpu_type": gpu_type, "region": region},
                 )
                 resp.raise_for_status()
                 return resp.json()
         except Exception as exc:
             logger.warning(f"[CoreWeave] Availability check error: {exc}")
-            return {"available": True, "count": "unknown", "gpu_type": gpu_type, "region": region}
+            return {
+                "available": False,
+                "count": 0,
+                "gpu_type": gpu_type,
+                "region": region,
+                "is_live": False,
+                "error": str(exc)[:200],
+            }

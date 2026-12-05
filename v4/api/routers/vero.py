@@ -150,7 +150,8 @@ async def vero_agent_report(user: dict = Depends(get_current_user)) -> dict[str,
         }
     except Exception as exc:
         logger.warning(f"[Vero API] /agent-report  -  Vero not yet running: {exc}")
-        # Return placeholder data so UI renders
+        # Honest initializing state: do not fabricate health scores or a
+        # "healthy" status when the oversight loop has not produced real data.
         agents = [
             {"name": "master_orchestrator", "label": "OrMind"},
             {"name": "scheduler_agent", "label": "Scheduler"},
@@ -162,16 +163,23 @@ async def vero_agent_report(user: dict = Depends(get_current_user)) -> dict[str,
             "agents": [
                 {
                     "name": a["name"],
-                    "status": "healthy",
-                    "overall_score": 0.92,
-                    "kpis": {"responsiveness": 0.94, "decision_quality": 0.90, "cost_efficiency": 0.88, "sla": 0.97},
+                    "label": a["label"],
+                    "status": "initializing",
+                    "overall_score": None,
+                    "kpis": {
+                        "responsiveness": None,
+                        "decision_quality": None,
+                        "cost_efficiency": None,
+                        "sla": None,
+                    },
                     "corrective_goals_injected": 0,
-                    "last_checked": datetime.now(timezone.utc).isoformat(),
-                    "notes": "Initializing...",
+                    "last_checked": None,
+                    "notes": "Vero oversight loop not yet running; scores unavailable.",
                 }
                 for a in agents
             ],
-            "total_agents": 5,
+            "total_agents": len(agents),
+            "status": "initializing",
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 

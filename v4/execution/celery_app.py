@@ -68,6 +68,10 @@ celery_app.conf.update(
             "task": "v4.execution.reconciler.reconcile_stuck_jobs",
             "schedule": 60.0,  # every 60s
         },
+        "reconcile-deployments": {
+            "task": "v4.execution.reconciler.reconcile_deployments",
+            "schedule": 300.0,  # every 5m — orphan GPU prevention
+        },
         "check-provider-health": {
             "task": "v4.execution.provider_health.check_all_providers",
             "schedule": 120.0,  # every 2m

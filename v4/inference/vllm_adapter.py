@@ -111,6 +111,10 @@ def build_vllm_startup_command(
     if gpu_count > 1:
         cmd += ["--tensor-parallel-size", str(gpu_count)]
 
+    # Amazon Ergo 1.0 parser flags (vLLM day-zero integration)
+    if hf_model_id.startswith("Amazon-FMR/Ergo"):
+        cmd += ["--tool-call-parser", "ergo", "--reasoning-parser", "ergo"]
+
     # Context length cap
     if max_model_len:
         cmd += ["--max-model-len", str(max_model_len)]
@@ -268,3 +272,59 @@ def mock_deploy_response(spec: Dict[str, Any]) -> Dict[str, Any]:
             "Set USE_REAL_PROVIDERS=true and configure RUNPOD_API_KEY to provision real GPU instances."
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Persistence bridge (audit finding M-002 — deployments were in-memory only)
+# ---------------------------------------------------------------------------
+
+def restore_from_store() -> int:
+    """Load persisted deployments into the in-process `_DEPLOYMENTS` cache.
+
+    Called once at application startup so active deployments (and their real
+    GPU `instance_id`s) are not forgotten after a restart. Returns the number
+    of deployments restored.
+    """
+    from . import deployment_store
+
+    restored = 0
+    for row in deployment_store.load_all():
+        deployment_id = row.get("deployment_id")
+        if not deployment_id or deployment_id in _DEPLOYMENTS:
+            continue
+
+        def _opt_float(v):
+            try:
+                return float(v) if v is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        try:
+            _DEPLOYMENTS[deployment_id] = DeploymentRecord(
+                deployment_id=deployment_id,
+                model_id=row.get("model_id", ""),
+                hf_id=row.get("hf_id", ""),
+                engine=row.get("engine", "vllm"),
+                quantisation=row.get("quantisation", ""),
+                gpu_model=row.get("gpu_model", ""),
+                gpu_count=int(row.get("gpu_count", 1) or 1),
+                provider=row.get("provider", ""),
+                region=row.get("region", ""),
+                status=row.get("status", "pending"),
+                instance_id=row.get("instance_id"),
+                inference_endpoint=row.get("inference_endpoint"),
+                health_endpoint=row.get("health_endpoint"),
+                api_key_prefix=row.get("api_key_prefix"),
+                hourly_rate_usd=_opt_float(row.get("hourly_rate_usd")),
+                deploy_job_id=row.get("deploy_job_id"),
+                failure_reason=row.get("failure_reason"),
+                created_at=row.get("created_at"),
+                ready_at=row.get("ready_at"),
+                is_real=bool(row.get("is_real", 0)),
+            )
+            restored += 1
+        except Exception as exc:
+            logger.warning("[vllm] restore deployment %s failed: %s", deployment_id, exc)
+    if restored:
+        logger.info("[vllm] Restored %d deployment record(s) from DB.", restored)
+    return restored

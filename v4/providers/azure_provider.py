@@ -106,12 +106,15 @@ class AzureProvider(BaseGPUProvider):
                 "azure-identity not installed. Run: pip install azure-identity azure-mgmt-compute"
             )
 
+    def _sub_id(self) -> str:
+        return os.getenv("AZURE_SUBSCRIPTION_ID", "").strip() or AZURE_SUBSCRIPTION_ID
+
     def _compute(self):
         if self._compute_client is None:
             try:
                 from azure.mgmt.compute import ComputeManagementClient
                 self._compute_client = ComputeManagementClient(
-                    self._creds(), AZURE_SUBSCRIPTION_ID
+                    self._creds(), self._sub_id()
                 )
             except ImportError:
                 raise ProviderPermanentError("azure-mgmt-compute not installed.")
@@ -122,7 +125,7 @@ class AzureProvider(BaseGPUProvider):
             try:
                 from azure.mgmt.monitor import MonitorManagementClient
                 self._monitor_client = MonitorManagementClient(
-                    self._creds(), AZURE_SUBSCRIPTION_ID
+                    self._creds(), self._sub_id()
                 )
             except ImportError:
                 raise ProviderPermanentError("azure-mgmt-monitor not installed.")
@@ -133,7 +136,7 @@ class AzureProvider(BaseGPUProvider):
     # ------------------------------------------------------------------
 
     async def is_available(self) -> bool:
-        if not AZURE_SUBSCRIPTION_ID:
+        if not self._sub_id():
             return False
         try:
             loop = asyncio.get_event_loop()
@@ -149,7 +152,7 @@ class AzureProvider(BaseGPUProvider):
     @with_retry(max_attempts=3, base_delay=2.0)
     async def list_instances(self, region: str | None = None) -> list[GPUInstance]:
         """List all OrQuanta-tagged Azure GPU VMs."""
-        if not AZURE_SUBSCRIPTION_ID:
+        if not self._sub_id():
             return []
         loop = asyncio.get_event_loop()
         compute = self._compute()
@@ -211,7 +214,7 @@ class AzureProvider(BaseGPUProvider):
         spec = AZURE_GPU_MAP.get(gpu_type)
         if not spec:
             raise ProviderPermanentError(f"GPU type '{gpu_type}' not supported on Azure.")
-        if not AZURE_SUBSCRIPTION_ID:
+        if not self._sub_id():
             raise ProviderPermanentError("AZURE_SUBSCRIPTION_ID not configured.")
 
         region = region or AZURE_LOCATION
@@ -253,7 +256,7 @@ class AzureProvider(BaseGPUProvider):
                 network_profile=NetworkProfile(
                     network_interfaces=[
                         NetworkInterfaceReference(
-                            id=f"/subscriptions/{AZURE_SUBSCRIPTION_ID}/resourceGroups/{AZURE_RESOURCE_GROUP}/providers/Microsoft.Network/networkInterfaces/{vm_name}-nic",
+                            id=f"/subscriptions/{self._sub_id()}/resourceGroups/{AZURE_RESOURCE_GROUP}/providers/Microsoft.Network/networkInterfaces/{vm_name}-nic",
                             primary=True,
                         )
                     ]
@@ -333,7 +336,7 @@ class AzureProvider(BaseGPUProvider):
             end = datetime.datetime.now(datetime.timezone.utc)
             start = end - datetime.timedelta(minutes=5)
             resource_id = (
-                f"/subscriptions/{AZURE_SUBSCRIPTION_ID}"
+                f"/subscriptions/{self._sub_id()}"
                 f"/resourceGroups/{AZURE_RESOURCE_GROUP}"
                 f"/providers/Microsoft.Compute/virtualMachines/{instance_id}"
             )

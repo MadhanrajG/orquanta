@@ -182,6 +182,10 @@ class WorkflowRunRequest(BaseModel):
     input_params: Dict[str, Any] = {}
 
 
+class WorkflowApproveRequest(BaseModel):
+    notes: str = ""
+
+
 class TrustAssessRequest(BaseModel):
     reviewer_id: str
 
@@ -209,6 +213,16 @@ class ManifestVerifyRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Helper: safe error wrapper
 # ---------------------------------------------------------------------------
+
+def _tenant_id(current_user: dict) -> str:
+    """Resolve authenticated caller's canonical tenant / org identifier."""
+    return str(
+        current_user.get("org_id")
+        or current_user.get("org")
+        or current_user.get("sub")
+        or ""
+    )
+
 
 def _safe(fn):
     try:
@@ -357,7 +371,7 @@ async def publish_agent(req: AgentSubmitRequest, current_user: dict = Depends(ge
 
 @router.get("/agents/{asset_id}/executions")
 async def get_agent_executions(asset_id: str, current_user: dict = Depends(get_current_user)):
-    tenant_id = current_user.get("org", current_user.get("sub", ""))
+    tenant_id = _tenant_id(current_user)
     return {"executions": _am().get_execution_history(asset_id, tenant_id)}
 
 
@@ -443,7 +457,7 @@ async def run_workflow(
     asset_id: str, req: WorkflowRunRequest, current_user: dict = Depends(get_current_user)
 ):
     actor_id = current_user.get("sub", "")
-    tenant_id = current_user.get("org", actor_id)
+    tenant_id = _tenant_id(current_user)
     return _safe(lambda: _wfm().submit_workflow_run(
         asset_id=asset_id,
         tenant_id=tenant_id,
@@ -452,13 +466,42 @@ async def run_workflow(
     ))
 
 
+@router.get("/workflows/{asset_id}/runs")
+async def list_workflow_runs(
+    asset_id: str, current_user: dict = Depends(get_current_user)
+):
+    tenant_id = _tenant_id(current_user)
+    return {"runs": _wfm().get_run_history(asset_id, tenant_id)}
+
+
+@router.post("/workflows/{asset_id}/runs/{run_id}/approve")
+async def approve_workflow_run(
+    asset_id: str,
+    run_id: str,
+    req: WorkflowApproveRequest = WorkflowApproveRequest(),
+    current_user: dict = Depends(get_current_user),
+):
+    actor_id = current_user.get("sub", "")
+    actor_role = str(current_user.get("role", "user"))
+    tenant_id = _tenant_id(current_user)
+    return _safe(lambda: _wfm().approve_and_execute_workflow_run(
+        run_id=run_id,
+        asset_id=asset_id,
+        tenant_id=tenant_id,
+        approver_id=actor_id,
+        approver_role=actor_role,
+        notes=req.notes,
+    ))
+
+
 @router.post("/workflows/{asset_id}/runs/{run_id}/cancel")
 async def cancel_workflow_run(
     asset_id: str, run_id: str, current_user: dict = Depends(get_current_user)
 ):
     actor_id = current_user.get("sub", "")
+    tenant_id = _tenant_id(current_user)
     return _safe(lambda: _wfm().cancel_workflow_run(
-        run_id=run_id, asset_id=asset_id, cancelled_by=actor_id
+        run_id=run_id, asset_id=asset_id, cancelled_by=actor_id, tenant_id=tenant_id
     ))
 
 
@@ -559,9 +602,17 @@ async def list_trust_assessments(current_user: dict = Depends(get_current_user))
 @router.post("/install/prepare")
 async def prepare_installation(req: InstallPrepareRequest, current_user: dict = Depends(get_current_user)):
     actor_id = current_user.get("sub", "")
+    caller_org = current_user.get("org_id")
+    role = str(current_user.get("role", "user")).lower()
+    if caller_org and req.tenant_id and req.tenant_id != caller_org and role not in {"admin", "superadmin", "owner"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot prepare marketplace installation for another organization.",
+        )
+    target_tenant = req.tenant_id or _tenant_id(current_user)
     return _safe(lambda: _ie().prepare_installation(
         asset_id=req.asset_id,
-        tenant_id=req.tenant_id,
+        tenant_id=target_tenant,
         requesting_user=actor_id,
     ).to_dict())
 
@@ -589,7 +640,7 @@ async def list_installations(
     status_filter: Optional[str] = Query(None),
     current_user: dict = Depends(get_current_user),
 ):
-    tenant_id = current_user.get("org", current_user.get("sub", ""))
+    tenant_id = _tenant_id(current_user)
     recs = _reg().list_installations(tenant_id, status_filter=status_filter)
     return {"installations": [r.to_dict() for r in recs]}
 

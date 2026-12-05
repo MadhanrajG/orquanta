@@ -43,13 +43,14 @@ class DiscordNotifier:
         """Fire a rich embed to a Discord channel webhook URL."""
         payload = DiscordNotifier._build_embed(event_type, data)
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(webhook_url, json=payload)
-                if resp.status_code in (200, 204):
-                    logger.info(f"[Discord] Sent {event_type} via webhook")
-                    return True
-                logger.warning(f"[Discord] Webhook returned {resp.status_code}: {resp.text[:200]}")
-                return False
+            # Webhook URLs come from user preferences: SSRF-guarded request.
+            from ..security.safe_http import safe_request
+            resp = await safe_request("POST", webhook_url, json=payload, timeout=10.0)
+            if resp.status_code in (200, 204):
+                logger.info(f"[Discord] Sent {event_type} via webhook")
+                return True
+            logger.warning(f"[Discord] Webhook returned {resp.status_code}")
+            return False
         except Exception as exc:
             logger.error(f"[Discord] Webhook failed: {exc}")
             return False

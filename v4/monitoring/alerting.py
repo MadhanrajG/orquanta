@@ -74,7 +74,7 @@ class Alert:
 
     def dedup_key(self) -> str:
         """Hash key for deduplication."""
-        return hashlib.md5(f"{self.source}:{self.title}:{self.instance_id}".encode()).hexdigest()[:16]
+        return hashlib.sha256(f"{self.source}:{self.title}:{self.instance_id}".encode()).hexdigest()[:16]
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -24,6 +24,7 @@ import sys
 import tempfile
 import shutil
 import sqlite3
+import pytest
 from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -32,6 +33,9 @@ from alembic import command
 
 # Import job_db after setting up a temp DB
 from v4.execution import job_db
+from v4.tests.test_helpers import patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("patch_all_db_modules")
 
 
 def _make_temp_db() -> str:

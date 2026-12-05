@@ -53,6 +53,8 @@ _LICENCE_DB: Dict[str, Dict[str, Any]] = {
                          "note": "Responsible AI licence — prohibits harmful uses."},
     "openrail++":       {"spdx": "OpenRAIL++",      "commercial": True,  "redistribution": True,  "known": True,
                          "note": "Enhanced OpenRAIL with additional use restrictions."},
+    "amazon-ergo":      {"spdx": "Amazon Ergo Open-Weights License", "commercial": True, "redistribution": True, "known": True,
+                         "note": "Amazon Ergo Open-Weights License permits commercial deployment, modification, and fine-tuning subject to the Amazon Ergo Acceptable Use Policy. Amazon Bedrock managed inference is governed by AWS Service Terms."},
     "bigscience-bloom-rail-1.0": {"spdx": "BLOOM-RAIL", "commercial": False, "redistribution": False, "known": True,
                          "note": "Non-commercial research only."},
     "other":            {"spdx": "Other",           "commercial": None,  "redistribution": None,  "known": False,
@@ -105,6 +107,11 @@ class ModelRecord:
     provenance_verified: bool = False
     checksum: Optional[str] = None
     created_at: Optional[str] = None
+    max_output_tokens: Optional[int] = None
+    modalities: List[str] = field(default_factory=lambda: ["text"])
+    capabilities: Dict[str, Any] = field(default_factory=dict)
+    deployment_modes: Dict[str, Any] = field(default_factory=dict)
+    pricing: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -117,6 +124,76 @@ class ModelRecord:
 # Data sourced from public model cards, HF model pages, and published benchmarks.
 
 _CURATED_MODELS: List[ModelRecord] = [
+    ModelRecord(
+        model_id="amazon-ergo-1.0",
+        hf_id="Amazon-FMR/Ergo",
+        name="Amazon Ergo 1.0",
+        publisher="Amazon Frontier Model Research",
+        description=(
+            "Frontier text-only Mixture-of-Experts (1.1T total / 55B active parameters) "
+            "agentic coding and reasoning model with a 1M token context window and 128K max output. "
+            "Supports native tool calling and streaming via Amazon Bedrock cross-region profiles "
+            "(global.amazon.ergo-1.0 / us.amazon.ergo-1.0) or self-hosted open weights (vLLM / SGLang)."
+        ),
+        model_family="ergo",
+        licence="amazon-ergo",
+        supported_engines=["bedrock", "vllm", "sglang"],
+        context_length=1048576,
+        max_output_tokens=131072,
+        param_count="1.1T MoE (55B active)",
+        quant_options=["mxfp4", "mxfp8", "bf16"],
+        vram_fp16_gb=2220.0,
+        vram_int8_gb=1170.0,
+        vram_int4_gb=626.0,
+        gpu_min="8xH200 141GB (MXFP4) / multi-node GB200 or B300; or managed via Amazon Bedrock",
+        tags=["Agentic", "Coding", "Reasoning", "1M Context", "128K Output", "Tool Use", "MoE", "Bedrock", "Open Weights"],
+        trending=True,
+        modalities=["text"],
+        capabilities={
+            "text": True,
+            "vision": False,
+            "tools": True,
+            "streaming": True,
+            "reasoning": True,
+            "agentic_coding": True,
+            "context_window": 1048576,
+            "max_output_tokens": 131072,
+        },
+        deployment_modes={
+            "bedrock": {
+                "supported": True,
+                "provider_id": "bedrock",
+                "profile_ids": ["global.amazon.ergo-1.0", "us.amazon.ergo-1.0"],
+                "api": "bedrock-runtime Converse / ConverseStream",
+                "requires_local_gpu": False,
+            },
+            "self_hosted": {
+                "supported": True,
+                "provider_id": "ergo_self_hosted",
+                "hf_repos": {
+                    "mxfp4": "Amazon-FMR/Ergo",
+                    "mxfp8": "Amazon-FMR/Ergo-mxfp8",
+                    "bf16": "Amazon-FMR/Ergo-bf16",
+                    "dspark_speculative": "Amazon-FMR/Ergo-dspark",
+                },
+                "serving_stacks": ["vllm", "sglang"],
+                "vllm_flags": ["--tool-call-parser ergo", "--reasoning-parser ergo"],
+                "min_weights_gb": {"mxfp4": 626, "mxfp8": 1170, "bf16": 2220},
+                "requires_datacenter_cluster": True,
+            },
+        },
+        pricing={
+            "provider": "bedrock",
+            "currency": "USD",
+            "input_per_1m_tokens": 1.00,
+            "cached_input_per_1m_tokens": 0.03,
+            "output_per_1m_tokens": 3.00,
+            "unit": "1M tokens",
+            "source": "AWS Bedrock published reference rates (configurable in OrQuanta)",
+            "verified_at": "2026-12-03",
+            "configurable": True,
+        },
+    ),
     ModelRecord(
         model_id="meta-llama/Llama-3.1-405B-Instruct",
         hf_id="meta-llama/Llama-3.1-405B-Instruct",

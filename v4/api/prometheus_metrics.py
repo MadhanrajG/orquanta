@@ -83,6 +83,21 @@ if _prometheus_available:
         "orquanta_ws_connections_active",
         "Number of active WebSocket connections",
     )
+    INFERENCE_REQUESTS_TOTAL = Counter(
+        "orquanta_inference_requests_total",
+        "Total inference requests routed through the gateway",
+        ["model", "provider", "status"],
+    )
+    INFERENCE_TOKENS_TOTAL = Counter(
+        "orquanta_inference_tokens_total",
+        "Total inference tokens processed",
+        ["model", "direction"],
+    )
+    INFERENCE_COST_USD = Counter(
+        "orquanta_inference_cost_usd_total",
+        "Total estimated inference cost in USD",
+        ["model", "provider"],
+    )
 
 
 class PrometheusMiddleware(BaseHTTPMiddleware):
@@ -189,3 +204,18 @@ def track_ws_connection(connected: bool):
             WS_CONNECTIONS_ACTIVE.inc()
         else:
             WS_CONNECTIONS_ACTIVE.dec()
+
+
+def record_inference_request(model: str, provider: str, status: str):
+    if _prometheus_available:
+        INFERENCE_REQUESTS_TOTAL.labels(model=model, provider=provider, status=status).inc()
+
+
+def record_inference_tokens(model: str, input_tokens: int, output_tokens: int, cost_usd: float = 0.0, provider: str = "unknown"):
+    if _prometheus_available:
+        if input_tokens:
+            INFERENCE_TOKENS_TOTAL.labels(model=model, direction="input").inc(input_tokens)
+        if output_tokens:
+            INFERENCE_TOKENS_TOTAL.labels(model=model, direction="output").inc(output_tokens)
+        if cost_usd:
+            INFERENCE_COST_USD.labels(model=model, provider=provider).inc(cost_usd)

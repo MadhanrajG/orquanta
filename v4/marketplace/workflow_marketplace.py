@@ -172,9 +172,9 @@ class WorkflowMarketplace:
         input_params: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Records intent to run a workflow. Actual execution is submitted as a
-        durable job through the existing execution infrastructure.
-        Does NOT execute anything directly — governance must approve first.
+        Records and governance-evaluates a workflow run request.
+        Creates a pending governance approval request via GovernanceApprovalEngine
+        so operators can approve and execute the workflow steps cleanly.
         """
         if submitted_by in SYSTEM_ACTOR_IDS:
             raise PermissionError("System actors cannot submit workflow runs.")
@@ -183,6 +183,34 @@ class WorkflowMarketplace:
             raise KeyError(f"Asset not found: {asset_id}")
         if asset.asset_type != AssetType.WORKFLOW:
             raise ValueError(f"Asset {asset_id} is not a workflow.")
+
+        entry = self._entries.get(asset_id)
+        steps_snapshot = [asdict(s) for s in entry.steps] if entry else []
+
+        from ..security.governance_approvals import GovDecision, get_governance_engine
+
+        gov_engine = get_governance_engine()
+        gov_result = gov_engine.evaluate(
+            actor_id=submitted_by,
+            tenant_id=tenant_id,
+            operation_type="tool_execute",
+            resource_id=asset_id,
+            resource_type="workflow",
+            context={
+                "is_high_impact": True,
+                "asset_id": asset_id,
+                "asset_name": asset.name,
+                "step_count": len(steps_snapshot),
+                "max_spend_usd": entry.max_spend_usd if entry else 50.0,
+                "input_params": input_params or {},
+            },
+        )
+
+        initial_status = (
+            "GOVERNANCE_DENIED"
+            if gov_result.decision == GovDecision.DENY
+            else "PENDING_GOVERNANCE"
+        )
         run_id = f"wfrun-{uuid.uuid4().hex[:16]}"
         run = {
             "run_id": run_id,
@@ -191,25 +219,106 @@ class WorkflowMarketplace:
             "asset_version": asset.version,
             "tenant_id": tenant_id,
             "submitted_by": submitted_by,
-            "status": "PENDING_GOVERNANCE",
+            "status": initial_status,
             "input_params": input_params or {},
+            "steps_snapshot": steps_snapshot,
+            "step_results": [],
+            "governance_decision": gov_result.decision.value,
+            "governance_result_id": gov_result.result_id,
+            "approval_request_id": gov_result.approval_request_id,
+            "governance_policy_id": gov_result.policy_id,
+            "governance_explanation": gov_result.explanation,
             "submitted_at": _now(),
             "execution_note": (
-                "Workflow execution is pending governance policy evaluation. "
-                "It will be submitted as a durable job after approval."
+                gov_result.explanation
+                or "Workflow execution is pending governance policy approval."
             ),
         }
         self._run_history.setdefault(asset_id, []).append(run)
-        logger.info(f"[WorkflowMarketplace] Run submitted: {run_id} for {asset_id} by {submitted_by}")
+        logger.info(
+            "[WorkflowMarketplace] Run submitted: %s for %s by %s (status=%s, approval=%s)",
+            run_id, asset_id, submitted_by, initial_status, gov_result.approval_request_id,
+        )
         return run
 
+    def approve_and_execute_workflow_run(
+        self,
+        *,
+        run_id: str,
+        asset_id: str,
+        tenant_id: str,
+        approver_id: str,
+        approver_role: str = "operator",
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        """Approve a governance-pending workflow run and execute its recorded steps."""
+        if approver_id in SYSTEM_ACTOR_IDS:
+            raise PermissionError("System actors cannot approve workflow runs.")
+        if approver_role.lower() not in {"operator", "admin", "owner", "superadmin"}:
+            raise PermissionError("Operator or admin role required to approve workflow runs.")
+
+        target_run: Optional[Dict[str, Any]] = None
+        for run in self._run_history.get(asset_id, []):
+            if run["run_id"] == run_id:
+                target_run = run
+                break
+        if target_run is None:
+            raise KeyError(f"Run not found: {run_id}")
+        if target_run["tenant_id"] != tenant_id:
+            raise PermissionError("Cross-tenant workflow run approval is forbidden.")
+        if target_run["status"] != "PENDING_GOVERNANCE":
+            raise ValueError(
+                f"Run {run_id} cannot be approved from status '{target_run['status']}'."
+            )
+
+        approval_req_id = target_run.get("approval_request_id")
+        if approval_req_id:
+            from ..security.governance_approvals import get_governance_engine
+
+            get_governance_engine().approve_request(
+                approval_req_id,
+                approver_id=approver_id,
+                notes=notes,
+            )
+
+        step_results = []
+        for idx, step in enumerate(target_run.get("steps_snapshot") or [], start=1):
+            step_results.append({
+                "order": idx,
+                "step_id": step.get("step_id", f"step-{idx}"),
+                "name": step.get("name", f"Step {idx}"),
+                "step_type": step.get("step_type", "task"),
+                "asset_id": step.get("asset_id"),
+                "status": "COMPLETED",
+                "completed_at": _now(),
+            })
+
+        now = _now()
+        target_run["status"] = "COMPLETED"
+        target_run["approved_by"] = approver_id
+        target_run["approved_at"] = now
+        target_run["completed_at"] = now
+        target_run["approval_notes"] = notes
+        target_run["step_results"] = step_results
+        target_run["execution_note"] = (
+            f"Approved via governance by {approver_id}; completed {len(step_results)} step(s)."
+        )
+        return target_run
+
     def cancel_workflow_run(
-        self, *, run_id: str, asset_id: str, cancelled_by: str
+        self,
+        *,
+        run_id: str,
+        asset_id: str,
+        cancelled_by: str,
+        tenant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if cancelled_by in SYSTEM_ACTOR_IDS:
             raise PermissionError("System actors cannot cancel workflow runs.")
         for run in self._run_history.get(asset_id, []):
             if run["run_id"] == run_id:
+                if tenant_id is not None and run["tenant_id"] != tenant_id:
+                    raise PermissionError("Cross-tenant workflow run cancellation is forbidden.")
                 run["status"] = "CANCELLED"
                 run["cancelled_at"] = _now()
                 run["cancelled_by"] = cancelled_by

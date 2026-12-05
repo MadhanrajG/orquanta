@@ -28,9 +28,9 @@ import logging
 import secrets
 import urllib.parse
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -38,8 +38,8 @@ logger = logging.getLogger("orquanta.free_tier")
 
 router = APIRouter(prefix="/api/v1/free", tags=["free-gpu"])
 
-# In-memory store for generated notebooks (replace with DB/S3 in production)
-_notebooks: dict[str, dict] = {}   # job_id -> { notebook_json, goal, created_at }
+# L1 cache + DB persistence (migration 010) for generated notebooks
+_notebooks: dict[str, dict] = {}   # job_id -> { notebook_json, goal, created_at, ... }
 
 
 # --- Schemas ------------------------------------------------------------------
@@ -57,14 +57,29 @@ class KaggleSubmitRequest(BaseModel):
     model_id: str | None = None
 
 
-# --- Auth (reuse pattern from other routers) ----------------------------------
+class KaggleStatusRequest(BaseModel):
+    kernel_ref: str
+    kaggle_username: str
+    kaggle_api_key: str
+
+
+# --- Auth (validate real Bearer JWT when supplied; allow anonymous free notebooks) -
 
 def _current_user(request: Request) -> dict:
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
-        return {"user_id": "demo", "email": "demo@orquanta.com"}
-    # Free tier allows unauthenticated notebook generation
-    return {"user_id": "anon", "email": ""}
+        token = auth[len("Bearer "):].strip()
+        if not token:
+            return {"user_id": "anon", "email": "", "org_id": None}
+        from ..middleware.auth import decode_token
+
+        payload = decode_token(token)
+        return {
+            "user_id": payload.get("sub", "unknown"),
+            "email": payload.get("email", ""),
+            "org_id": payload.get("org_id"),
+        }
+    return {"user_id": "anon", "email": "", "org_id": None}
 
 
 CurrentUser = Annotated[dict, Depends(_current_user)]
@@ -145,16 +160,27 @@ async def generate_notebook(body: NotebookRequest, user: CurrentUser):
     nb_dict  = notebook.to_dict()
     nb_json  = notebook.to_json()
 
-    # Store for download
+    # Store in L1 cache and durable DB
     job_id = f"nb-{secrets.token_hex(8)}"
-    _notebooks[job_id] = {
-        "notebook_json": nb_json,
-        "goal":          body.goal,
-        "task_type":     notebook.task_type,
-        "model_id":      notebook.model_id,
-        "created_at":    datetime.now(timezone.utc).isoformat(),
-        "filename":      notebook.get_download_filename(),
+    created_at = datetime.now(timezone.utc).isoformat()
+    record = {
+        "job_id":          job_id,
+        "user_id":         user.get("user_id", "anon"),
+        "organization_id": user.get("org_id"),
+        "notebook_json":   nb_json,
+        "goal":            body.goal,
+        "task_type":       notebook.task_type,
+        "model_id":        notebook.model_id,
+        "created_at":      created_at,
+        "filename":        notebook.get_download_filename(),
     }
+    _notebooks[job_id] = record
+    try:
+        from ...database.persistence import save_free_notebook
+
+        save_free_notebook(record)
+    except Exception as exc:
+        logger.debug(f"[FreeTier] DB notebook persist skipped/unavailable: {exc}")
 
     # Build Colab URL: encode the notebook as base64 for the Colab create endpoint
     nb_b64   = base64.b64encode(nb_json.encode()).decode()
@@ -189,12 +215,82 @@ async def generate_notebook(body: NotebookRequest, user: CurrentUser):
     }
 
 
+@router.get("/notebooks")
+async def list_notebooks(user: CurrentUser, limit: int = Query(50, ge=1, le=200)):
+    """List persisted free-tier notebooks belonging to the authenticated user."""
+    user_id = user.get("user_id") or "anon"
+    if user_id == "anon":
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required to list saved notebooks",
+        )
+    org_id = user.get("org_id")
+    by_job: dict[str, dict] = {}
+    try:
+        from ...database.persistence import list_free_notebook_records
+
+        for row in list_free_notebook_records(user_id=user_id, organization_id=org_id, limit=limit):
+            jid = row.get("job_id")
+            if jid:
+                by_job[jid] = {
+                    "job_id": jid,
+                    "goal": row.get("goal", ""),
+                    "task_type": row.get("task_type"),
+                    "model_id": row.get("model_id"),
+                    "filename": row.get("filename"),
+                    "created_at": row.get("created_at"),
+                    "download_url": f"/api/v1/free/notebook/download/{jid}",
+                }
+    except Exception as exc:
+        logger.debug(f"[FreeTier] DB notebook list unavailable: {exc}")
+
+    # Merge any L1 cached records belonging to this user/org
+    for jid, rec in _notebooks.items():
+        if jid in by_job:
+            continue
+        if rec.get("user_id") != user_id:
+            continue
+        if org_id and rec.get("organization_id") and rec.get("organization_id") != org_id:
+            continue
+        by_job[jid] = {
+            "job_id": jid,
+            "goal": rec.get("goal", ""),
+            "task_type": rec.get("task_type"),
+            "model_id": rec.get("model_id"),
+            "filename": rec.get("filename"),
+            "created_at": rec.get("created_at"),
+            "download_url": f"/api/v1/free/notebook/download/{jid}",
+        }
+
+    items = sorted(by_job.values(), key=lambda x: str(x.get("created_at") or ""), reverse=True)[:limit]
+    return {"notebooks": items, "count": len(items)}
+
+
 @router.get("/notebook/download/{job_id}")
-async def download_notebook(job_id: str):
-    """Download a generated notebook as a .ipynb file."""
+async def download_notebook(job_id: str, user: CurrentUser):
+    """Download a generated notebook as a .ipynb file (enforcing owner/tenant isolation)."""
     record = _notebooks.get(job_id)
     if not record:
+        try:
+            from ...database.persistence import get_free_notebook_record
+
+            record = get_free_notebook_record(job_id)
+            if record:
+                _notebooks[job_id] = record
+        except Exception as exc:
+            logger.debug(f"[FreeTier] DB notebook read unavailable: {exc}")
+    if not record:
         raise HTTPException(status_code=404, detail="Notebook not found or expired")
+
+    owner_id = record.get("user_id") or "anon"
+    owner_org = record.get("organization_id")
+    if owner_id != "anon":
+        if user.get("user_id") == "anon":
+            raise HTTPException(status_code=401, detail="Authentication required to download this notebook")
+        if user.get("user_id") != owner_id:
+            raise HTTPException(status_code=403, detail="Forbidden: notebook belongs to another user")
+        if owner_org and user.get("org_id") and owner_org != user.get("org_id"):
+            raise HTTPException(status_code=403, detail="Forbidden: cross-tenant access denied")
 
     nb_bytes = record["notebook_json"].encode("utf-8")
     filename = record["filename"]
@@ -244,12 +340,41 @@ async def kaggle_submit(body: KaggleSubmitRequest, user: CurrentUser):
     }
 
 
+@router.post("/kaggle/status")
+async def kaggle_status_post(body: KaggleStatusRequest, user: CurrentUser):
+    """Poll the status of a running Kaggle kernel using JSON body credentials."""
+    from v4.providers.kaggle_provider import get_kaggle_provider
+
+    provider = get_kaggle_provider(body.kaggle_username, body.kaggle_api_key)
+    return await provider.get_status(body.kernel_ref)
+
+
 @router.get("/kaggle/status/{kernel_ref_encoded}")
-async def kaggle_status(kernel_ref_encoded: str, kaggle_username: str, kaggle_api_key: str):
-    """Poll the status of a running Kaggle kernel."""
+async def kaggle_status(
+    kernel_ref_encoded: str,
+    user: CurrentUser,
+    x_kaggle_username: Optional[str] = Header(default=None, alias="X-Kaggle-Username"),
+    x_kaggle_key: Optional[str] = Header(default=None, alias="X-Kaggle-Key"),
+    kaggle_api_key: Optional[str] = Query(default=None, include_in_schema=False),
+):
+    """
+    Poll the status of a running Kaggle kernel.
+    Credentials must be sent in X-Kaggle-Username and X-Kaggle-Key headers
+    (never in URL query parameters).
+    """
+    if kaggle_api_key is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Do not pass kaggle_api_key in URL query parameters; use X-Kaggle-Username and X-Kaggle-Key headers or POST /api/v1/free/kaggle/status.",
+        )
+    if not x_kaggle_username or not x_kaggle_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing X-Kaggle-Username or X-Kaggle-Key header.",
+        )
     from v4.providers.kaggle_provider import get_kaggle_provider
 
     kernel_ref = kernel_ref_encoded.replace("__", "/")
-    provider   = get_kaggle_provider(kaggle_username, kaggle_api_key)
+    provider   = get_kaggle_provider(x_kaggle_username, x_kaggle_key)
     status     = await provider.get_status(kernel_ref)
     return status

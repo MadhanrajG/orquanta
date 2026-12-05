@@ -18,6 +18,10 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+# Disable ChromaDB/PostHog telemetry before importing chromadb to avoid
+# telemetry compatibility errors (capture() signature mismatch).
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+
 logger = logging.getLogger("orquanta.memory")
 
 # ChromaDB client (lazy import so other modules don't fail if not installed)
@@ -37,15 +41,36 @@ def _get_chroma():
         return _chroma_client, _collection
 
     try:
+        import socket
         import chromadb  # type: ignore
-        # Try HTTP client first (for Docker deployments)
+        from chromadb.config import Settings as ChromaSettings  # type: ignore
+
+        # Suppress chromadb/posthog signature-mismatch telemetry log noise
+        logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
+
+        chroma_reachable = False
         try:
-            _chroma_client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
-            _chroma_client.heartbeat()
-            logger.info(f"ChromaDB HTTP client connected to {CHROMA_HOST}:{CHROMA_PORT}")
-        except Exception:
-            # Fall back to in-process ephemeral client
-            _chroma_client = chromadb.EphemeralClient()
+            with socket.create_connection((CHROMA_HOST, CHROMA_PORT), timeout=0.3):
+                chroma_reachable = True
+        except OSError:
+            chroma_reachable = False
+
+        if chroma_reachable:
+            try:
+                _chroma_client = chromadb.HttpClient(
+                    host=CHROMA_HOST,
+                    port=CHROMA_PORT,
+                    settings=ChromaSettings(anonymized_telemetry=False),
+                )
+                _chroma_client.heartbeat()
+                logger.info(f"ChromaDB HTTP client connected to {CHROMA_HOST}:{CHROMA_PORT}")
+            except Exception:
+                _chroma_client = None
+
+        if _chroma_client is None:
+            _chroma_client = chromadb.EphemeralClient(
+                settings=ChromaSettings(anonymized_telemetry=False),
+            )
             logger.info("ChromaDB: using EphemeralClient (in-memory mode)")
 
         _collection = _chroma_client.get_or_create_collection(

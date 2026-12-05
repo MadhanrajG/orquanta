@@ -21,9 +21,21 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, date, timezone, timedelta
 from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 logger = logging.getLogger("orquanta.monitoring.cost_tracker")
+
+# Money is accumulated as Decimal to avoid binary floating-point drift; values
+# are converted back to float only at the public API boundary.
+_MONEY_QUANT = Decimal("0.000001")
+
+
+def _D(value: Any) -> Decimal:
+    """Coerce a numeric/str value to Decimal via str (avoids float artefacts)."""
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
 
 
 @dataclass
@@ -76,12 +88,13 @@ class CostTracker:
         self.alert_threshold_pct = alert_threshold_pct
         self._alert_callback = alert_callback
 
-        # In-memory stores (replace with DB in production)
+        # In-memory stores (replace with DB in production). Monetary totals are
+        # held as Decimal to prevent floating-point drift.
         self._records: list[CostRecord] = []
         self._active_instances: dict[str, dict[str, Any]] = {}   # instance_id → billing info
-        self._job_totals: dict[str, float] = defaultdict(float)   # job_id → total USD
-        self._daily_totals: dict[str, float] = defaultdict(float) # YYYY-MM-DD → total USD
-        self._provider_totals: dict[str, float] = defaultdict(float)
+        self._job_totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+        self._daily_totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+        self._provider_totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
         self._alert_fired: set[str] = set()
         self._background_task: asyncio.Task | None = None
 
@@ -109,10 +122,10 @@ class CostTracker:
             "provider": provider,
             "gpu_type": gpu_type,
             "gpu_count": gpu_count,
-            "hourly_rate_usd": hourly_rate_usd * gpu_count,
+            "hourly_rate_usd": _D(hourly_rate_usd) * gpu_count,
             "started_at": time.time(),
             "last_accounted_at": time.time(),
-            "accrued_usd": 0.0,
+            "accrued_usd": Decimal("0"),
         }
         logger.info(
             f"[CostTracker] Registered {instance_id} @ ${hourly_rate_usd:.4f}/hr "
@@ -126,9 +139,9 @@ class CostTracker:
             return 0.0
 
         elapsed = time.time() - info["last_accounted_at"]
-        final_cost = (elapsed / 3600) * info["hourly_rate_usd"]
         total_running = time.time() - info["started_at"]
-        total_cost = (total_running / 3600) * info["hourly_rate_usd"]
+        rate = info["hourly_rate_usd"]
+        total_cost = (Decimal(str(total_running)) / Decimal("3600")) * rate
 
         record = CostRecord(
             record_id=f"cr-{int(time.time()*1000)}",
@@ -137,9 +150,9 @@ class CostTracker:
             provider=info["provider"],
             gpu_type=info["gpu_type"],
             gpu_count=info["gpu_count"],
-            cost_usd=total_cost,
+            cost_usd=float(total_cost),
             duration_seconds=total_running,
-            hourly_rate_usd=info["hourly_rate_usd"],
+            hourly_rate_usd=float(rate),
         )
         self._records.append(record)
         self._job_totals[info["job_id"]] += total_cost
@@ -149,9 +162,9 @@ class CostTracker:
 
         logger.info(
             f"[CostTracker] Instance {instance_id} deregistered — "
-            f"ran {total_running/3600:.2f}h, cost ${total_cost:.4f}"
+            f"ran {total_running/3600:.2f}h, cost ${float(total_cost):.4f}"
         )
-        return total_cost
+        return float(total_cost)
 
     def record_one_time_cost(
         self,
@@ -161,6 +174,7 @@ class CostTracker:
         description: str = "",
     ) -> None:
         """Record a one-time cost (API calls, data transfer, etc.)."""
+        cost = _D(cost_usd)
         record = CostRecord(
             record_id=f"cr-{int(time.time()*1000)}",
             job_id=job_id,
@@ -168,42 +182,42 @@ class CostTracker:
             provider=provider,
             gpu_type="N/A",
             gpu_count=0,
-            cost_usd=cost_usd,
+            cost_usd=float(cost),
             duration_seconds=0,
             hourly_rate_usd=0.0,
         )
         self._records.append(record)
-        self._job_totals[job_id] += cost_usd
-        self._daily_totals[date.today().isoformat()] += cost_usd
-        self._provider_totals[provider] += cost_usd
+        self._job_totals[job_id] += cost
+        self._daily_totals[date.today().isoformat()] += cost
+        self._provider_totals[provider] += cost
 
     def get_daily_spend(self, day: str | None = None) -> float:
         """Get total spend for a day (default: today)."""
         day = day or date.today().isoformat()
-        return self._daily_totals.get(day, 0.0) + self._active_accrual()
+        return float(self._daily_totals.get(day, Decimal("0")) + _D(self._active_accrual()))
 
     def get_job_spend(self, job_id: str) -> float:
         """Get total spend for a specific job."""
-        committed = self._job_totals.get(job_id, 0.0)
+        committed = self._job_totals.get(job_id, Decimal("0"))
         # Add accrued but not yet finalized costs for active instances
         for info in self._active_instances.values():
             if info["job_id"] == job_id:
                 elapsed = time.time() - info["started_at"]
-                committed += (elapsed / 3600) * info["hourly_rate_usd"]
-        return committed
+                committed += (Decimal(str(elapsed)) / Decimal("3600")) * info["hourly_rate_usd"]
+        return float(committed)
 
     def get_weekly_report(self) -> dict[str, Any]:
         """Generate a 7-day spend report."""
         today = date.today()
         days = [(today - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
-        daily = {d: round(self._daily_totals.get(d, 0.0), 4) for d in days}
+        daily = {d: round(float(self._daily_totals.get(d, Decimal("0"))), 4) for d in days}
         total = sum(daily.values())
         return {
             "period": f"{days[0]} to {days[-1]}",
             "total_usd": round(total, 4),
             "daily_breakdown": daily,
             "avg_daily_usd": round(total / 7, 4),
-            "by_provider": dict(self._provider_totals),
+            "by_provider": {k: round(float(v), 4) for k, v in self._provider_totals.items()},
         }
 
     def get_cost_dashboard(self) -> dict[str, Any]:
@@ -226,11 +240,11 @@ class CostTracker:
             "remaining_usd": round(remaining, 4),
             "active_instances": len(self._active_instances),
             "accruing_per_hour_usd": round(
-                sum(i["hourly_rate_usd"] for i in self._active_instances.values()), 4
+                float(sum((i["hourly_rate_usd"] for i in self._active_instances.values()), Decimal("0"))), 4
             ),
             "weekly_report": week,
-            "top_jobs_by_cost": [{"job_id": j, "cost_usd": round(c, 4)} for j, c in top_jobs],
-            "by_provider": {k: round(v, 4) for k, v in self._provider_totals.items()},
+            "top_jobs_by_cost": [{"job_id": j, "cost_usd": round(float(c), 4)} for j, c in top_jobs],
+            "by_provider": {k: round(float(v), 4) for k, v in self._provider_totals.items()},
             "anomaly_detected": anomaly,
             "total_records": len(self._records),
         }
@@ -249,7 +263,7 @@ class CostTracker:
             today = date.today().isoformat()
             for instance_id, info in list(self._active_instances.items()):
                 elapsed = time.time() - info["last_accounted_at"]
-                incremental = (elapsed / 3600) * info["hourly_rate_usd"]
+                incremental = (Decimal(str(elapsed)) / Decimal("3600")) * info["hourly_rate_usd"]
                 info["accrued_usd"] += incremental
                 info["last_accounted_at"] = time.time()
                 self._daily_totals[today] += incremental
@@ -257,7 +271,7 @@ class CostTracker:
                 self._job_totals[info["job_id"]] += incremental
 
             # Budget alert check
-            today_spend = self._daily_totals.get(today, 0.0)
+            today_spend = float(self._daily_totals.get(today, Decimal("0")))
             pct = (today_spend / self.daily_budget_usd) * 100 if self.daily_budget_usd else 0
             alert_key = f"budget-{today}"
             if pct >= self.alert_threshold_pct and alert_key not in self._alert_fired:
@@ -269,11 +283,11 @@ class CostTracker:
 
     def _active_accrual(self) -> float:
         """Sum of costs accruing right now across all active instances."""
-        total = 0.0
+        total = Decimal("0")
         for info in self._active_instances.values():
             elapsed = time.time() - info["last_accounted_at"]
-            total += (elapsed / 3600) * info["hourly_rate_usd"]
-        return total
+            total += (Decimal(str(elapsed)) / Decimal("3600")) * info["hourly_rate_usd"]
+        return float(total)
 
 
 # Singleton

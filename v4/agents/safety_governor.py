@@ -41,6 +41,7 @@ class AuditEntry(BaseModel):
     outcome: str = "pending"
     cost_impact: float = 0.0
     approved: bool = True
+    organization_id: str | None = None
     created_at: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -159,6 +160,7 @@ class SafetyGovernor:
         cost_estimate_usd: float,
         fn: Callable[..., Awaitable[Any]],
         *args: Any,
+        organization_id: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Authorize and execute an agent action through all safety gates.
@@ -226,6 +228,7 @@ class SafetyGovernor:
                 payload=payload,
                 cost_impact=cost_estimate_usd,
                 approved=approved,
+                organization_id=organization_id,
             )
             self._audit_log.append(entry)
             logger.info(
@@ -288,14 +291,48 @@ class SafetyGovernor:
     # Audit Trail
     # ------------------------------------------------------------------
 
+    def record_audit(
+        self,
+        *,
+        agent_name: str,
+        action: str,
+        reasoning: str,
+        payload: dict[str, Any] | None = None,
+        cost_impact: float = 0.0,
+        approved: bool = True,
+        outcome: str = "success",
+        organization_id: str | None = None,
+    ) -> AuditEntry:
+        """Record an audit entry directly (used by inference gateway & lifecycle hooks)."""
+        entry = AuditEntry(
+            agent_name=agent_name,
+            action=action,
+            reasoning=reasoning,
+            payload=payload or {},
+            cost_impact=cost_impact,
+            approved=approved,
+            outcome=outcome,
+            organization_id=organization_id,
+        )
+        self._audit_log.append(entry)
+        if len(self._audit_log) > 5000:
+            self._audit_log = self._audit_log[-5000:]
+        return entry
+
     def get_audit_log(
         self,
         agent_filter: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        organization_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Return paginated audit log, optionally filtered by agent name."""
+        """Return paginated audit log, optionally filtered by agent name and tenant org."""
         entries = self._audit_log
+        if organization_id is not None:
+            entries = [
+                e for e in entries
+                if e.organization_id == organization_id or e.organization_id is None
+            ]
         if agent_filter:
             entries = [e for e in entries if e.agent_name == agent_filter]
         sliced = entries[offset : offset + limit]

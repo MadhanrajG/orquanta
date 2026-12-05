@@ -21,14 +21,39 @@ import time
 import uuid
 from typing import Any
 
+# Single authoritative JWT secret source from auth middleware (no hardcoded fallbacks).
+from ..api.middleware.auth import (  # noqa: E402
+    JWT_SECRET as SECURITY_JWT_SECRET,
+    JWT_ALGORITHM as SECURITY_JWT_ALGORITHM,
+    JWT_ACCESS_EXPIRE_MINUTES as SECURITY_JWT_ACCESS_EXPIRE_MINUTES,
+)
+
 logger = logging.getLogger("orquanta.security.headers")
 
 HTTPS_ENFORCE = os.getenv("HTTPS_ENFORCE", "false").lower() == "true"
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "change-me-in-production")
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-JWT_ACCESS_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
+JWT_SECRET_KEY = SECURITY_JWT_SECRET
+JWT_ALGORITHM = SECURITY_JWT_ALGORITHM
+JWT_ACCESS_EXPIRE_MINUTES = SECURITY_JWT_ACCESS_EXPIRE_MINUTES
 JWT_REFRESH_EXPIRE_DAYS = int(os.getenv("JWT_REFRESH_EXPIRE_DAYS", "30"))
-API_KEY_SALT = os.getenv("API_KEY_SALT", "orquanta-api-key-salt-change-in-prod")
+API_KEY_SALT = os.getenv("API_KEY_SALT")
+if not API_KEY_SALT:
+    _env = os.getenv("ENV", "production").lower()
+    _demo = os.getenv("ORQUANTA_DEMO_MODE", "false").lower() in ("true", "1")
+    if _env not in ("test", "development", "dev") and not _demo:
+        raise RuntimeError(
+            "FATAL: API_KEY_SALT must be set in production. "
+            "Generate a strong random value (e.g. openssl rand -hex 32) and set "
+            "API_KEY_SALT in your environment. Existing API key hashes were created "
+            "with the previous salt and will NOT verify after rotation — reissue all "
+            "API keys after changing this value."
+        )
+    # Ephemeral salt for non-production: keys won't persist across restarts,
+    # which is acceptable for dev/test. Warn loudly.
+    API_KEY_SALT = secrets.token_hex(32)
+    logger.warning(
+        "API_KEY_SALT not set — using ephemeral random salt. API key hashes will "
+        "NOT persist across restarts. Set API_KEY_SALT explicitly in production."
+    )
 ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv(
         "CORS_ORIGINS",
@@ -181,6 +206,11 @@ class JWTManager:
     """
     Secure JWT access + refresh token pair.
 
+    Delegates access-token issuance/verification to the canonical
+    implementation in ``v4.api.middleware.auth`` (single pyjwt source of truth).
+    Refresh-token rotation, revocation write-path, and session invalidation
+    remain here but now use pyjwt instead of python-jose.
+
     Refresh tokens are tracked in Redis for:
       - Rotation: old refresh token → new pair
       - Revocation: logout invalidates all sessions
@@ -201,24 +231,13 @@ class JWTManager:
             self._redis = None
 
     def create_access_token(self, user_id: str, email: str, role: str, org_id: str = "") -> str:
-        """Create a short-lived access JWT."""
-        from jose import jwt
-        now = int(time.time())
-        payload = {
-            "sub": user_id,
-            "email": email,
-            "role": role,
-            "org_id": org_id,
-            "iat": now,
-            "exp": now + (JWT_ACCESS_EXPIRE_MINUTES * 60),
-            "jti": secrets.token_hex(16),   # Unique token ID
-            "type": "access",
-        }
-        return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+        """Create a short-lived access JWT (delegates to auth.py canonical)."""
+        from ..api.middleware.auth import create_access_token
+        return create_access_token(user_id, email, role, org_id or None)
 
     def create_refresh_token(self, user_id: str) -> str:
         """Create a long-lived refresh JWT and register in Redis."""
-        from jose import jwt
+        import jwt as _jwt
         now = int(time.time())
         jti = secrets.token_hex(32)
         payload = {
@@ -228,7 +247,7 @@ class JWTManager:
             "jti": jti,
             "type": "refresh",
         }
-        token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+        token = _jwt.encode(payload, SECURITY_JWT_SECRET, algorithm=SECURITY_JWT_ALGORITHM)
 
         # Register in Redis
         if self._redis:
@@ -238,19 +257,24 @@ class JWTManager:
         return token
 
     def verify_access_token(self, token: str) -> dict[str, Any] | None:
-        """Verify and decode an access JWT. Returns payload or None."""
-        from jose import jwt, JWTError
+        """Verify and decode an access JWT. Returns payload or None.
+
+        Fail-closed: delegates to auth.decode_token (pyjwt, canonical), then
+        enforces Redis revocation check — a token with a jti is rejected when
+        Redis is unavailable or the token is blacklisted.
+        """
+        from ..api.middleware.auth import decode_token, _check_token_revoked
         try:
-            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
-            if payload.get("type") != "access":
-                return None
-            # Check blacklist
-            jti = payload.get("jti", "")
-            if self._redis and self._redis.get(f"blacklist:access:{jti}"):
-                return None
-            return payload
-        except JWTError:
+            payload = decode_token(token)
+        except Exception:
             return None
+        if payload.get("type") != "access":
+            return None
+        jti = payload.get("jti", "")
+        if jti:
+            # Fail-closed: raises HTTPException if Redis unavailable or revoked.
+            _check_token_revoked(jti)
+        return payload
 
     def rotate_refresh_token(self, old_refresh_token: str) -> tuple[str, str] | None:
         """
@@ -258,44 +282,60 @@ class JWTManager:
         Old token is invalidated — reuse triggers forced logout.
         Returns (new_access_token, new_refresh_token) or None if invalid.
         """
-        from jose import jwt, JWTError
+        import jwt as _jwt
         try:
-            payload = jwt.decode(old_refresh_token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+            payload = _jwt.decode(old_refresh_token, SECURITY_JWT_SECRET, algorithms=[SECURITY_JWT_ALGORITHM])
             if payload.get("type") != "refresh":
                 return None
 
             user_id = payload["sub"]
             jti = payload["jti"]
 
-            if self._redis:
-                redis_key = f"refresh_token:{user_id}:{jti}"
-                if not self._redis.get(redis_key):
-                    # Token already used — detect hijacking
-                    self._revoke_all_sessions(user_id)
-                    logger.warning(f"[JWTManager] REFRESH TOKEN REUSE DETECTED — user {user_id} forced logout")
-                    return None
-                # Invalidate old token
-                self._redis.delete(redis_key)
+            if self._redis is None:
+                # Redis unavailable — fail closed: cannot verify refresh token
+                # is still active or prevent reuse.
+                logger.warning("[JWTManager] rotate_refresh_token: Redis unavailable, rejecting rotation")
+                return None
+            redis_key = f"refresh_token:{user_id}:{jti}"
+            if not self._redis.get(redis_key):
+                # Token already used — detect hijacking
+                self._revoke_all_sessions(user_id)
+                logger.warning(f"[JWTManager] REFRESH TOKEN REUSE DETECTED — user {user_id} forced logout")
+                return None
+            # Invalidate old token
+            self._redis.delete(redis_key)
 
             # Issue new pair
             new_access = self.create_access_token(user_id, payload.get("email", ""), payload.get("role", "operator"))
             new_refresh = self.create_refresh_token(user_id)
             return new_access, new_refresh
 
-        except JWTError:
+        except Exception:
             return None
 
     def revoke_token(self, token: str) -> None:
         """Blacklist an access token until its natural expiry."""
-        from jose import jwt, JWTError
+        import jwt as _jwt
         try:
-            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
-            jti = payload.get("jti", "")
-            ttl = payload.get("exp", 0) - int(time.time())
-            if self._redis and ttl > 0 and jti:
-                self._redis.setex(f"blacklist:access:{jti}", ttl, "revoked")
-        except JWTError:
-            pass
+            from ..api.middleware.auth import JWT_AUDIENCE, JWT_ISSUER
+            payload = _jwt.decode(
+                token, SECURITY_JWT_SECRET, algorithms=[SECURITY_JWT_ALGORITHM],
+                audience=JWT_AUDIENCE, issuer=JWT_ISSUER,
+            )
+        except Exception:
+            logger.warning("[JWTManager] revoke_token: invalid token, cannot blacklist")
+            return
+        jti = payload.get("jti", "")
+        if not jti:
+            logger.warning("[JWTManager] revoke_token: token missing jti, cannot blacklist")
+            return
+        ttl = payload.get("exp", 0) - int(time.time())
+        if ttl <= 0:
+            return  # Token already expired, no need to blacklist
+        if self._redis is None:
+            logger.warning("[JWTManager] revoke_token: Redis unavailable, cannot blacklist token")
+            return
+        self._redis.setex(f"blacklist:access:{jti}", ttl, "revoked")
 
     def _revoke_all_sessions(self, user_id: str) -> None:
         """Nuclear option: delete all refresh tokens for a user."""

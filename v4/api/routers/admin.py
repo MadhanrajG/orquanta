@@ -27,8 +27,10 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from ..middleware.auth import require_admin
 
 logger = logging.getLogger("orquanta.api.admin")
 
@@ -36,15 +38,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 # --- Admin auth dependency ----------------------------------------------------
-
-def require_admin(request: Request) -> dict[str, Any]:
-    """Dependency that enforces admin role."""
-    user = getattr(request.state, "user", None)
-    if not user:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    if user.get("role") not in ("admin", "superadmin"):
-        raise HTTPException(status_code=403, detail="Admin role required")
-    return user
+# require_admin is imported from v4.api.middleware.auth (canonical implementation).
 
 
 # --- Schemas -----------------------------------------------------------------
@@ -67,52 +61,104 @@ class EmergencyStopRequest(BaseModel):
 
 # --- Stats --------------------------------------------------------------------
 
+def _query_org_summary() -> list[dict[str, Any]]:
+    """Read real organizations and users from the auth database (read-only)."""
+    from ..middleware.auth import _get_db, _USE_PG
+    conn = _get_db()
+    try:
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT o.id AS org_id, o.name AS name, "
+                "COALESCE(o.plan, 'free') AS plan, "
+                "MIN(u.email) AS email, COUNT(u.id) AS user_count, "
+                "MIN(o.created_at) AS created_at "
+                "FROM organizations o "
+                "LEFT JOIN users u ON u.organization_id = o.id "
+                "GROUP BY o.id, o.name, o.plan ORDER BY MIN(o.created_at) DESC"
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+            cur.close()
+        else:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT o.id AS org_id, o.name AS name, "
+                    "COALESCE(o.plan, 'free') AS plan, "
+                    "MIN(u.email) AS email, COUNT(u.id) AS user_count, "
+                    "MIN(o.created_at) AS created_at "
+                    "FROM organizations o "
+                    "LEFT JOIN users u ON u.organization_id = o.id "
+                    "GROUP BY o.id, o.name, o.plan ORDER BY MIN(o.created_at) DESC"
+                ).fetchall()
+            ]
+        return rows
+    except Exception as exc:
+        logger.warning(f"[ADMIN] Org query failed: {exc}")
+        return []
+    finally:
+        conn.close()
+
+
 @router.get("/stats")
 async def get_platform_stats(
     admin: dict = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Platform-wide operational metrics."""
-    # In production: query DB + monitoring stack
+    """Platform-wide operational metrics derived from live database and runtime state."""
+    from ...execution.pipeline import get_pipeline, JobStatus
+    from ...agents.safety_governor import get_governor
+    from ...agents.master_orchestrator import get_orchestrator
+
     now = datetime.now(timezone.utc)
+    orgs = _query_org_summary()
+    pipeline = get_pipeline()
+    stats = pipeline.get_stats()
+    by_status = stats.get("by_status", {})
+    all_jobs = pipeline.list_jobs(organization_id=None)
+    governor = get_governor()
+    spend = governor.get_spend_summary()
+    goals = get_orchestrator().get_all_goals()
+
+    active_jobs = sum(
+        by_status.get(s, 0)
+        for s in (JobStatus.PROVISIONING, JobStatus.BOOTING, JobStatus.RUNNING)
+    )
+    completed = by_status.get(JobStatus.COMPLETED, 0)
+    failed = by_status.get(JobStatus.FAILED, 0)
+    finished = completed + failed
+    success_rate = round((completed / finished) * 100.0, 1) if finished else None
+
+    by_provider: dict[str, dict[str, Any]] = {}
+    for j in all_jobs:
+        prov = j.get("provider") or "unknown"
+        entry = by_provider.setdefault(prov, {"active_instances": 0, "spend_usd_total": 0.0, "jobs": 0})
+        entry["jobs"] += 1
+        entry["spend_usd_total"] = round(entry["spend_usd_total"] + float(j.get("cost_usd") or 0.0), 4)
+        if j.get("status") in (JobStatus.PROVISIONING, JobStatus.BOOTING, JobStatus.RUNNING):
+            entry["active_instances"] += 1
+
     return {
         "generated_at": now.isoformat(),
         "overview": {
-            "total_customers": 147,
-            "active_trials": 23,
-            "paying_customers": 89,
-            "churned_last_30d": 3,
-        },
-        "revenue": {
-            "mrr_usd": 48_650,
-            "arr_usd": 583_800,
-            "mrr_growth_pct": 12.4,
-            "avg_revenue_per_user": 546.85,
+            "total_customers": len(orgs),
+            "total_users": sum(int(o.get("user_count") or 0) for o in orgs),
+            "paying_customers": sum(1 for o in orgs if o.get("plan") not in ("free", "", None)),
         },
         "compute": {
-            "active_instances": 34,
-            "active_jobs": 28,
-            "gpu_hours_today": 842,
-            "total_gpu_spend_managed_usd_month": 187_420,
-            "platform_cut_pct": 5.0,  # OrQuanta charges 5% of managed spend
-            "platform_revenue_from_compute_usd": 9_371,
+            "total_jobs": stats.get("total", 0),
+            "active_jobs": active_jobs,
+            "completed_jobs": completed,
+            "failed_jobs": failed,
+            "gpu_hours_total": stats.get("total_gpu_hours", 0.0),
+            "total_gpu_spend_usd": stats.get("total_cost_usd", 0.0),
+            "daily_spend_usd": spend.get("daily_spend_usd", 0.0),
         },
         "agents": {
-            "total_goals_processed_today": 312,
-            "avg_goal_to_instance_seconds": 27,
-            "agent_success_rate_pct": 97.3,
-            "cost_savings_delivered_today_usd": 4_820,
+            "total_goals": len(goals),
+            "agent_success_rate_pct": success_rate,
+            "emergency_stop_active": governor.is_stopped,
         },
-        "platform_health": {
-            "api_p99_latency_ms": 87,
-            "error_rate_pct": 0.3,
-            "uptime_pct_30d": 99.94,
-        },
-        "providers": {
-            "aws": {"active_instances": 12, "spend_usd_today": 890},
-            "gcp": {"active_instances": 8, "spend_usd_today": 340},
-            "azure": {"active_instances": 4, "spend_usd_today": 280},
-            "coreweave": {"active_instances": 10, "spend_usd_today": 1_240},
-        },
+        "providers": by_provider,
     }
 
 
@@ -126,26 +172,38 @@ async def list_customers(
     status: str | None = None,
     admin: dict = Depends(require_admin),
 ) -> dict[str, Any]:
-    """List all customers with usage and billing data."""
-    # In production: query DB, join with billing data
-    customers = [
-        {
-            "org_id": f"org-{i:04d}",
-            "name": f"Customer {i}",
-            "email": f"admin@customer{i}.ai",
-            "plan": ["starter", "pro", "enterprise"][i % 3],
-            "status": "active" if i % 7 != 0 else "trialing",
-            "mrr_usd": [99, 499, 2000][i % 3],
-            "gpu_hours_this_month": (i * 37) % 500,
-            "gpu_spend_managed_usd": float((i * 37 * 2) % 30000),
-            "active_jobs": i % 5,
-            "last_active": (datetime.now(timezone.utc) - timedelta(hours=i % 72)).isoformat(),
-            "created_at": (datetime.now(timezone.utc) - timedelta(days=i * 3)).isoformat(),
-        }
-        for i in range(1, 51)
-    ]
+    """List registered customer organizations with real job/spend counts."""
+    from ...execution.pipeline import get_pipeline, JobStatus
 
-    # Filter
+    orgs = _query_org_summary()
+    all_jobs = get_pipeline().list_jobs(organization_id=None)
+
+    jobs_by_org: dict[str, list[dict[str, Any]]] = {}
+    for j in all_jobs:
+        oid = str(j.get("organization_id") or "")
+        jobs_by_org.setdefault(oid, []).append(j)
+
+    customers = []
+    for o in orgs:
+        oid = str(o.get("org_id") or "")
+        org_jobs = jobs_by_org.get(oid, [])
+        active = sum(1 for j in org_jobs if j.get("status") in (JobStatus.PROVISIONING, JobStatus.BOOTING, JobStatus.RUNNING))
+        spend = round(sum(float(j.get("cost_usd") or 0.0) for j in org_jobs), 4)
+        gpu_hours = round(sum(float(j.get("duration_seconds") or 0.0) / 3600.0 * float(j.get("gpu_count") or 1) for j in org_jobs), 4)
+        customers.append({
+            "org_id": oid,
+            "name": o.get("name") or oid,
+            "email": o.get("email") or "",
+            "plan": o.get("plan") or "free",
+            "status": "active",
+            "user_count": int(o.get("user_count") or 0),
+            "jobs_total": len(org_jobs),
+            "gpu_hours_total": gpu_hours,
+            "gpu_spend_usd": spend,
+            "active_jobs": active,
+            "created_at": str(o.get("created_at") or ""),
+        })
+
     if plan:
         customers = [c for c in customers if c["plan"] == plan]
     if status:
@@ -168,23 +226,43 @@ async def impersonate_customer(
     admin: dict = Depends(require_admin),
 ) -> ImpersonateResponse:
     """
-    Generate a temporary 1-hour token to debug a customer's account.
-    Fully logged in audit trail: who, when, which customer.
+    Generate a temporary 1-hour scoped JWT to debug a customer's organization.
+    Fully logged in SafetyGovernor audit trail: who, when, which customer.
     """
-    # Log this immediately  -  impersonation must always be audited
+    from ..middleware.auth import create_access_token
+    from ...agents.safety_governor import get_governor
+
+    orgs = {str(o.get("org_id") or ""): o for o in _query_org_summary()}
+    org_info = orgs.get(org_id)
+    if not org_info:
+        raise HTTPException(status_code=404, detail=f"Organization '{org_id}' not found.")
+
+    target_email = str(org_info.get("email") or "")
+    actor_email = admin.get("email", admin.get("sub", "?"))
     logger.warning(
-        f"[ADMIN AUDIT] Admin {admin.get('email', admin.get('sub', '?'))} "
-        f"impersonating org {org_id}"
+        f"[ADMIN AUDIT] Admin {actor_email} impersonating org {org_id}"
+    )
+    get_governor().record_audit(
+        agent_name="admin_security",
+        action="customer_impersonate",
+        reasoning=f"Admin {actor_email} generated scoped support token for org {org_id}",
+        payload={"org_id": org_id, "admin_sub": admin.get("sub")},
+        outcome="success",
+        organization_id=org_id,
     )
 
-    # Generate a short-lived, single-use debug token
-    temp_token = secrets.token_urlsafe(32)
-    # In production: store token in Redis with 1h TTL, attached to org_id
+    temp_token = create_access_token(
+        user_id=f"impersonate:{admin.get('sub', 'admin')}:{org_id}",
+        email=target_email or f"support+{org_id}@orquanta.local",
+        role="member",
+        org_id=org_id,
+        expires_minutes=60,
+    )
 
     return ImpersonateResponse(
         temp_token=temp_token,
         expires_in=3600,
-        customer_email=f"admin@{org_id}.ai",   # Would be fetched from DB
+        customer_email=target_email,
     )
 
 
@@ -218,6 +296,10 @@ async def get_platform_health(
         "degraded" if any(s == "ok" for s in all_statuses) else "unhealthy"
     )
 
+    from .. import main as api_main
+    uptime_s = round(max(0.0, time.monotonic() - getattr(api_main, "_APP_START_TIME", time.monotonic())), 1)
+    err_counts = getattr(api_main, "_ERROR_COUNTER", {})
+
     return {
         "overall_status": overall,
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -229,9 +311,9 @@ async def get_platform_health(
         },
         "api": {
             "status": "ok",
-            "p99_latency_ms": 87,
-            "error_rate_pct": 0.3,
-            "uptime_pct": 99.94,
+            "uptime_seconds": uptime_s,
+            "errors_last_hour": int(err_counts.get("last_hour", 0)),
+            "errors_total": int(err_counts.get("total", 0)),
         },
     }
 
@@ -278,37 +360,36 @@ async def restart_service(
 async def get_revenue_metrics(
     admin: dict = Depends(require_admin),
 ) -> dict[str, Any]:
-    """MRR, growth, cohort analysis, and churn metrics."""
-    months = ["Sep", "Oct", "Nov", "Dec", "Jan", "Feb"]
-    mrr_values = [18_200, 24_500, 31_800, 38_900, 43_100, 48_650]
+    """Real organization plan breakdown and metered GPU spend (no fabricated MRR)."""
+    from ...execution.pipeline import get_pipeline
+    from ...billing.stripe_integration import PLANS
+
+    orgs = _query_org_summary()
+    stats = get_pipeline().get_stats()
+    stripe_enabled = bool(os.getenv("STRIPE_SECRET_KEY", ""))
+
+    plan_counts: dict[str, int] = {}
+    for o in orgs:
+        p = str(o.get("plan") or "free").lower()
+        plan_counts[p] = plan_counts.get(p, 0) + 1
+
+    mrr_usd = 0.0
+    plan_breakdown = {}
+    for plan_name, count in plan_counts.items():
+        price = (PLANS.get(plan_name) or {}).get("price_usd_mo") or 0
+        mrr_usd += count * price
+        plan_breakdown[plan_name] = {"customers": count, "mrr": round(count * price, 2)}
 
     return {
-        "current_mrr_usd": 48_650,
-        "arr_usd": 583_800,
-        "mrr_growth": [
-            {"month": m, "mrr": v} for m, v in zip(months, mrr_values)
-        ],
-        "plan_breakdown": {
-            "starter": {"customers": 58, "mrr": 5_742},
-            "pro": {"customers": 76, "mrr": 37_924},
-            "enterprise": {"customers": 13, "mrr": 4_984},
-        },
-        "churn": {
-            "rate_pct": 2.1,
-            "customers_churned_30d": 3,
-            "revenue_churned_30d_usd": 1_497,
-            "net_revenue_retention_pct": 118,
-        },
+        "stripe_enabled": stripe_enabled,
+        "current_mrr_usd": round(mrr_usd, 2),
+        "arr_usd": round(mrr_usd * 12, 2),
+        "plan_breakdown": plan_breakdown,
         "compute_revenue": {
-            "platform_fee_pct": 5.0,
-            "total_gpu_spend_managed_usd": 187_420,
-            "platform_revenue_usd": 9_371,
+            "total_gpu_spend_usd": stats.get("total_cost_usd", 0.0),
+            "total_gpu_hours": stats.get("total_gpu_hours", 0.0),
         },
-        "ltv": {
-            "avg_customer_lifetime_months": 18,
-            "avg_ltv_usd": 9_843,
-            "ltv_to_cac_ratio": 4.2,
-        },
+        "note": "Derived from registered organizations and executed jobs." if not stripe_enabled else "Live billing enabled.",
     }
 
 
@@ -319,34 +400,25 @@ async def emergency_stop(
     body: EmergencyStopRequest,
     admin: dict = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Kill all running instances across all customers. Requires explicit 'CONFIRM_EMERGENCY_STOP'."""
+    """Halt all agent actions via SafetyGovernor. Requires explicit 'CONFIRM_EMERGENCY_STOP'."""
     if body.confirm != "CONFIRM_EMERGENCY_STOP":
         raise HTTPException(
             status_code=400,
             detail="Emergency stop requires confirm='CONFIRM_EMERGENCY_STOP' in request body"
         )
 
+    from ...agents.safety_governor import get_governor
+    get_governor().trigger_emergency_stop(body.reason)
     logger.critical(
         f"[EMERGENCY STOP] Triggered by {admin.get('email')}  -  reason: {body.reason}"
     )
 
-    # In production:
-    # 1. Set REDIS flag "emergency_stop=true"  -  agents check this every tick
-    # 2. ECS: scale all services to 0
-    # 3. Terminate all running GPU instances via provider APIs
-    # 4. Notify all users via email/Slack
-
     return {
         "status": "emergency_stop_initiated",
+        "emergency_stop_active": True,
         "triggered_by": admin.get("email"),
         "reason": body.reason,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "next_steps": [
-            "All agents have received stop signal",
-            "Running instances will be terminated within 60 seconds",
-            "All customers have been notified",
-            "Manual restart required: POST /admin/services/all/start",
-        ],
     }
 
 
@@ -367,7 +439,7 @@ async def safety_governor_status(
     Live SafetyGovernor stats: spend, budget remaining, stop state, audit count.
     Also includes PolicyRails config summary.
     """
-    from ....agents.safety_governor import get_governor
+    from ...agents.safety_governor import get_governor
     gov = get_governor()
     stats = gov.get_stats()
 
@@ -396,7 +468,7 @@ async def safety_governor_stop(
     - action="trigger" -> halts all agent actions immediately
     - action="clear"   -> resume (requires SAFETY_OVERRIDE_TOKEN in override_token field)
     """
-    from ....agents.safety_governor import get_governor
+    from ...agents.safety_governor import get_governor
     gov = get_governor()
 
     if body.action == "trigger":
@@ -444,7 +516,7 @@ async def safety_agent_audit(
     Paginated SafetyGovernor audit log for all agent actions.
     Filter by agent name with ?agent=<name>.
     """
-    from ....agents.safety_governor import get_governor
+    from ...agents.safety_governor import get_governor
     gov = get_governor()
     entries = gov.get_audit_log(agent_filter=agent, limit=limit, offset=offset)
     spend = gov.get_spend_summary()
@@ -464,31 +536,17 @@ async def safety_agent_audit(
 async def get_platform_audit_log(
     limit: int = 100,
     offset: int = 0,
-    org_id: str | None = None,
+    agent: str | None = None,
     action: str | None = None,
     admin: dict = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Platform-wide audit log across all organizations."""
-    # In production: query audit_log table without org_id filter
-    now = datetime.now(timezone.utc)
-    entries = [
-        {
-            "id": f"aud-{i:06d}",
-            "timestamp": (now - timedelta(minutes=i * 3)).isoformat(),
-            "org_id": f"org-{(i * 7) % 50:04d}",
-            "user_email": f"user{i}@customer.ai",
-            "action": ["goal_submitted", "job_created", "instance_provisioned", "payment_processed", "provider_connected"][i % 5],
-            "resource": f"resource-{i}",
-            "ip_address": f"10.{i % 256}.0.{i % 100}",
-            "result": "success" if i % 10 != 0 else "failed",
-        }
-        for i in range(1, 200)
-    ]
+    """Platform-wide audit log from SafetyGovernor."""
+    from ...agents.safety_governor import get_governor
 
-    if org_id:
-        entries = [e for e in entries if e["org_id"] == org_id]
+    gov = get_governor()
+    entries = gov.get_audit_log(agent_filter=agent, limit=500, offset=0)
     if action:
-        entries = [e for e in entries if e["action"] == action]
+        entries = [e for e in entries if e.get("action") == action]
 
     return {
         "total": len(entries),
@@ -499,12 +557,27 @@ async def get_platform_audit_log(
 # --- Health helpers -----------------------------------------------------------
 
 async def _check_database_health() -> dict[str, Any]:
+    from ..middleware.auth import _get_db, _USE_PG
+    t0 = time.monotonic()
+    conn = None
     try:
-        # In production: run a simple query and measure latency
-        from v4.database import models
-        return {"status": "ok", "latency_ms": 4.2, "pool_size": 10, "pool_checked_out": 3}
+        conn = _get_db()
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute("SELECT 1")
+            cur.close()
+        else:
+            conn.execute("SELECT 1").fetchone()
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        return {"status": "ok", "backend": "postgresql" if _USE_PG else "sqlite", "latency_ms": ms}
     except Exception as exc:
         return {"status": "error", "error": str(exc)}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 async def _check_redis_health() -> dict[str, Any]:
@@ -521,15 +594,12 @@ async def _check_redis_health() -> dict[str, Any]:
 
 
 async def _check_agents_health() -> dict[str, Any]:
-    agents = [
-        "master_orchestrator", "scheduler_agent",
-        "cost_optimizer_agent", "healing_agent", "audit_agent",
-    ]
-    statuses = {}
-    for agent in agents:
-        # In production: check agent heartbeat in Redis
-        statuses[agent] = {"status": "ok", "last_heartbeat": datetime.now(timezone.utc).isoformat()}
-    return statuses
+    from ...agents.master_orchestrator import get_orchestrator
+    statuses_map = get_orchestrator().get_agent_statuses()
+    return {
+        agent: {"status": st, "checked_at": datetime.now(timezone.utc).isoformat()}
+        for agent, st in statuses_map.items()
+    }
 
 
 async def _check_providers_health() -> dict[str, Any]:

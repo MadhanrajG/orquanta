@@ -17,12 +17,18 @@ logger = logging.getLogger("orquanta.execution.reconciler")
 
 PIPELINE_MOCK = os.getenv("USE_REAL_PROVIDERS", "false").lower() != "true"
 
+# Lease duration for reconciler-extended heartbeats (matches worker config)
+HEARTBEAT_LEASE_MINUTES = int(os.getenv("JOB_HEARTBEAT_LEASE_MINUTES", "5"))
+
 try:
     from .celery_app import celery_app
     from .job_db import (
         list_stuck_jobs,
         update_job_status,
         append_job_event,
+        get_job,
+        claim_job_lease,
+        update_job_heartbeat,
         _get_conn,
         PH,
         USE_PG,
@@ -65,13 +71,20 @@ if _CELERY_AVAILABLE:
             status = job["status"]
             instance_id = job.get("provider_job_id", "")
             provider = job.get("provider", "runpod")
+            recorded_task_id = job.get("celery_task_id", "")
+            lease_gen = job.get("lease_generation") or 0
 
             try:
                 if PIPELINE_MOCK or not instance_id:
                     # In mock mode, stuck jobs are auto-failed after reconcile window
+                    org_id = job.get("organization_id") if job else None
                     ok = update_job_status(
-                        job_id, "failed",
+                        job_id,
+                        "failed",
                         failure_reason=f"Reconciler: job stuck in '{status}' for >30m (mock mode)",
+                        worker_id=recorded_task_id or "reconciler",
+                        expected_generation=lease_gen,
+                        organization_id=org_id,
                     )
                     if ok:
                         append_job_event(
@@ -86,29 +99,76 @@ if _CELERY_AVAILABLE:
                     provider_status = _query_provider_instance(provider, instance_id)
 
                     if provider_status == "running":
-                        # Instance is still alive — job may still be running
-                        # Extend visibility timeout by updating a heartbeat field
+                        # Instance is still alive — job may still be running.
+                        # Verify ownership (worker lease) before extending visibility.
+                        job_row = get_job(job_id, organization_id=job.get("organization_id"))
+                        owns_job = bool(job_row) and job_row.get("celery_task_id") == recorded_task_id
+
+                        if owns_job and recorded_task_id:
+                            # Only the owning worker may extend the lease; reconciler
+                            # touches a fresh generation via claim_job_lease so a stale
+                            # worker cannot renew.
+                            new_gen = claim_job_lease(
+                                job_id,
+                                worker_id=recorded_task_id,
+                                expected_generation=lease_gen,
+                                lease_minutes=HEARTBEAT_LEASE_MINUTES,
+                                organization_id=job.get("organization_id"),
+                            )
+                            if new_gen is not None:
+                                recovered += 1
+                                logger.info(
+                                    f"[Reconciler] Job {job_id} instance still running — "
+                                    f"lease extended (generation {lease_gen} -> {new_gen})"
+                                )
+                            else:
+                                logger.warning(
+                                    f"[Reconciler] Job {job_id} lease claim failed — "
+                                    f"stale worker or generation mismatch"
+                                )
+                        else:
+                            logger.warning(
+                                f"[Reconciler] Job {job_id} ownership mismatch — "
+                                f"celery_task_id={recorded_task_id}, no renewing worker"
+                            )
+
                         append_job_event(
                             job_id, "reconciler_checked",
                             message=f"Reconciler: instance {instance_id} still running on {provider}",
                             status=status,
-                            payload={"provider_status": "running"},
+                            payload={"provider_status": "running", "ownership": bool(owns_job)},
                             agent="reconciler",
                         )
-                        logger.info(f"[Reconciler] Job {job_id} instance still running — no action")
 
                     elif provider_status in ("terminated", "not_found", "error"):
-                        # Instance gone — mark job as failed
+                        # Instance gone — mark job as failed. Use claim_job_lease
+                        # with fencing so only the owning worker can finalize.
+                        job_row = get_job(job_id, organization_id=job.get("organization_id"))
+                        owns_job = bool(job_row) and job_row.get("celery_task_id") == recorded_task_id
+
+                        if owns_job and recorded_task_id:
+                            claim_job_lease(
+                                job_id,
+                                worker_id=recorded_task_id,
+                                expected_generation=lease_gen,
+                                lease_minutes=HEARTBEAT_LEASE_MINUTES,
+                                organization_id=job.get("organization_id"),
+                            )
+
+                        org_id = job.get("organization_id") if job else None
                         ok = update_job_status(
                             job_id, "failed",
                             failure_reason=f"Reconciler: instance {instance_id} not found on {provider} (status={provider_status})",
+                            worker_id=recorded_task_id or "reconciler",
+                            expected_generation=lease_gen,
+                            organization_id=org_id,
                         )
                         if ok:
                             append_job_event(
                                 job_id, "reconciled_failed",
                                 message=f"Reconciler: instance gone on {provider}",
                                 status="failed",
-                                payload={"instance_id": instance_id, "provider_status": provider_status},
+                                payload={"instance_id": instance_id, "provider_status": provider_status, "ownership": bool(owns_job)},
                                 agent="reconciler",
                             )
                             failed_count += 1
@@ -120,6 +180,27 @@ if _CELERY_AVAILABLE:
         logger.info(f"[Reconciler] Done: {len(stuck)} checked, {recovered} recovered, {failed_count} failed")
         return {"checked": len(stuck), "recovered": recovered, "failed": failed_count}
 
+
+    @celery_app.task(
+        name="v4.execution.reconciler.reconcile_deployments",
+        queue="orquanta.ops",
+        max_retries=0,
+        soft_time_limit=120,
+    )
+    def reconcile_deployments_task() -> dict:
+        """
+        Reconcile GPU deployment records against real provider state.
+        Prevents orphaned GPU instances after restarts / crashed teardowns.
+        Conservative: only marks stale active deployments as failed unless
+        ORPHAN_TERMINATE_ENABLED=true.
+        """
+        import asyncio
+        try:
+            from ..inference.deployment_reconciler import reconcile_deployments
+            return asyncio.run(reconcile_deployments())
+        except Exception as exc:
+            logger.error(f"[Reconciler] reconcile_deployments failed: {exc}")
+            return {"error": str(exc)}
 
     @celery_app.task(
         name="v4.execution.reconciler.flush_outbox",

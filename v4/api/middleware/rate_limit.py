@@ -16,9 +16,9 @@ RATE_LIMIT_WINDOW_S = int(os.getenv("API_RATE_LIMIT_WINDOW_S", "60"))
 
 
 class RateLimiter:
-    """Sliding-window rate limiter (per IP address).
-    
-    Default: 60 requests per 60 seconds per client IP.
+    """Sliding-window rate limiter (Redis-backed when REDIS_URL is reachable, else per-process).
+
+    Default: 60 requests per 60 seconds per client IP / identifier.
     Configure via API_RATE_LIMIT_REQUESTS and API_RATE_LIMIT_WINDOW_S env vars.
     """
 
@@ -26,16 +26,65 @@ class RateLimiter:
         self._windows: dict[str, deque] = defaultdict(deque)
         self.limit = RATE_LIMIT_REQUESTS
         self.window = RATE_LIMIT_WINDOW_S
+        self._redis_client = None
+        self._redis_failed_at: float | None = None
+
+    def _get_redis(self):
+        if self._redis_client is False:
+            return None
+        if self._redis_client is not None:
+            return self._redis_client
+        redis_url = os.getenv("REDIS_URL", "")
+        if not redis_url:
+            return None
+        if self._redis_failed_at is not None and (time.monotonic() - self._redis_failed_at) < 30.0:
+            return None
+        try:
+            import redis as _redis_mod
+
+            client = _redis_mod.from_url(redis_url, decode_responses=True, socket_timeout=0.5)
+            client.ping()
+            self._redis_client = client
+            self._redis_failed_at = None
+            return client
+        except Exception:
+            self._redis_failed_at = time.monotonic()
+            return None
+
+    def _check_redis(self, r, identifier: str) -> bool:
+        """Atomic fixed-window counter per bucket in Redis. Returns True if Redis handled it."""
+        now_int = int(time.time())
+        bucket = now_int // max(self.window, 1)
+        key = f"orquanta:rl:{identifier}:{bucket}"
+        count = int(r.incr(key))
+        if count == 1:
+            r.expire(key, self.window + 2)
+        if count > self.limit:
+            retry_after = max(1, (bucket + 1) * self.window - now_int)
+            logger.warning(f"[RateLimit] {identifier} exceeded {self.limit} req/{self.window}s (redis)")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Rate limit exceeded: {self.limit} requests per {self.window} seconds. "
+                    f"Retry after {retry_after} seconds."
+                ),
+                headers={"Retry-After": str(retry_after)},
+            )
+        return True
 
     def check(self, identifier: str) -> None:
-        """Check if the identifier (IP) is within rate limits.
-        
-        Args:
-            identifier: Client IP or user ID.
-            
-        Raises:
-            HTTPException 429: If rate limit exceeded.
-        """
+        """Check if the identifier (IP) is within rate limits."""
+        r = self._get_redis()
+        if r is not None:
+            try:
+                self._check_redis(r, identifier)
+                return
+            except HTTPException:
+                raise
+            except Exception:
+                self._redis_client = None
+                self._redis_failed_at = time.monotonic()
+
         now = time.monotonic()
         window = self._windows[identifier]
 

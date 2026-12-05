@@ -12,6 +12,9 @@ from v4.agents.scheduler_agent import SchedulerAgent, ScheduledJob, GPUBin
 from v4.agents.cost_optimizer_agent import CostOptimizerAgent
 from v4.agents.healing_agent import HealingAgent, JobHealthRecord
 from v4.agents.forecast_agent import ForecastAgent
+from v4.tests.test_helpers import patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("patch_all_db_modules")
 
 
 # ─── Scheduler Agent ────────────────────────────────────────────────────────

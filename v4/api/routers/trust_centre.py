@@ -62,15 +62,27 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from ..middleware.auth import get_current_user as _real_get_current_user
+
 trust_router = APIRouter(prefix="/api/v1/trust", tags=["trust-centre"])
 
 
 # ---------------------------------------------------------------------------
-# Auth stub (compatible with existing JWT middleware pattern)
+# Auth dependency — enforces real JWT auth and maps the authenticated identity
+# to the tenant_id/user_id/role contract these endpoints expect. The previous
+# hardcoded stub collapsed every caller into a shared "default" tenant, which
+# bypassed authentication and broke organisation isolation.
 # ---------------------------------------------------------------------------
 
-def _get_current_user() -> Dict[str, Any]:
-    return {"user_id": "demo-user", "tenant_id": "default", "role": "operator"}
+async def _get_current_user(
+    current_user: Dict[str, Any] = Depends(_real_get_current_user),
+) -> Dict[str, Any]:
+    return {
+        "user_id": current_user.get("sub", ""),
+        "tenant_id": current_user.get("org_id") or current_user.get("sub", ""),
+        "role": current_user.get("role", "operator"),
+        "email": current_user.get("email", ""),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -212,14 +224,14 @@ def list_policies(
     resource_type: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.policy_engine import get_policy_store
+    from v4.security.policy_engine import get_policy_store
     store = get_policy_store()
     return [p.to_dict() for p in store.list_all(resource_type=resource_type)]
 
 
 @trust_router.post("/policies/evaluate")
 def evaluate_policy(body: PolicyEvalRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.policy_engine import get_policy_engine
+    from v4.security.policy_engine import get_policy_engine
     engine = get_policy_engine()
     result = engine.evaluate(
         actor_id=body.actor_id,
@@ -236,7 +248,7 @@ def evaluate_policy(body: PolicyEvalRequest, current_user: Dict = Depends(_get_c
 
 @trust_router.delete("/policies/{policy_id}", status_code=204)
 def disable_policy(policy_id: str, current_user: Dict = Depends(_get_current_user)):
-    from security.policy_engine import get_policy_store
+    from v4.security.policy_engine import get_policy_store
     store = get_policy_store()
     if not store.disable(policy_id):
         raise HTTPException(status_code=404, detail="Policy not found")
@@ -248,7 +260,7 @@ def disable_policy(policy_id: str, current_user: Dict = Depends(_get_current_use
 
 @trust_router.post("/identities", status_code=201)
 def create_identity(body: IdentityCreateRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.iam import get_iam_store, IdentityType
+    from v4.security.iam import get_iam_store, IdentityType
     import datetime
     store = get_iam_store()
     try:
@@ -278,7 +290,7 @@ def list_identities(
     identity_type: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.iam import get_iam_store, IdentityType
+    from v4.security.iam import get_iam_store, IdentityType
     store = get_iam_store()
     itype = None
     if identity_type:
@@ -292,7 +304,7 @@ def list_identities(
 
 @trust_router.get("/identities/{identity_id}")
 def get_identity(identity_id: str, current_user: Dict = Depends(_get_current_user)):
-    from security.iam import get_iam_store
+    from v4.security.iam import get_iam_store
     store = get_iam_store()
     identity = store.get(identity_id)
     if not identity or identity.tenant_id != current_user["tenant_id"]:
@@ -302,7 +314,7 @@ def get_identity(identity_id: str, current_user: Dict = Depends(_get_current_use
 
 @trust_router.delete("/identities/{identity_id}", status_code=204)
 def revoke_identity(identity_id: str, current_user: Dict = Depends(_get_current_user)):
-    from security.iam import get_iam_store
+    from v4.security.iam import get_iam_store
     store = get_iam_store()
     identity = store.get(identity_id)
     if not identity or identity.tenant_id != current_user["tenant_id"]:
@@ -316,7 +328,7 @@ def delegate_credential(
     body: DelegateRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.iam import get_iam_store
+    from v4.security.iam import get_iam_store
     store = get_iam_store()
     try:
         cred = store.delegate(
@@ -338,7 +350,7 @@ def delegate_credential(
 
 @trust_router.post("/models/assess", status_code=201)
 def assess_model(body: ModelAssessRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.model_supply_chain import get_supply_chain_security
+    from v4.security.model_supply_chain import get_supply_chain_security
     scs = get_supply_chain_security()
     assessment = scs.assess_model(
         model_id=body.model_id,
@@ -361,13 +373,13 @@ def list_assessments(
     model_id: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.model_supply_chain import get_supply_chain_security
+    from v4.security.model_supply_chain import get_supply_chain_security
     return get_supply_chain_security().list_assessments(model_id=model_id)
 
 
 @trust_router.get("/models/risks")
 def list_model_risks(current_user: Dict = Depends(_get_current_user)):
-    from security.model_supply_chain import get_supply_chain_security
+    from v4.security.model_supply_chain import get_supply_chain_security
     return get_supply_chain_security().list_risk_records()
 
 
@@ -377,7 +389,7 @@ def clear_model_for_deployment(
     body: ClearanceRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.model_supply_chain import get_supply_chain_security
+    from v4.security.model_supply_chain import get_supply_chain_security
     try:
         assessment = get_supply_chain_security().clear_for_deployment(
             assessment_id=assessment_id,
@@ -395,7 +407,7 @@ def clear_model_for_deployment(
 
 @trust_router.post("/mcp/servers", status_code=201)
 def register_mcp_server(body: MCPServerRegisterRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     reg = get_mcp_registry()
     server = reg.register_server(
         name=body.name,
@@ -416,7 +428,7 @@ def approve_mcp_server(
     body: ApproverRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     try:
         server = get_mcp_registry().approve_server(server_id, body.approver_id)
         return server.to_dict()
@@ -426,13 +438,13 @@ def approve_mcp_server(
 
 @trust_router.get("/mcp/servers")
 def list_mcp_servers(current_user: Dict = Depends(_get_current_user)):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     return get_mcp_registry().list_servers(current_user["tenant_id"])
 
 
 @trust_router.post("/mcp/tools", status_code=201)
 def register_tool(body: MCPToolRegisterRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     try:
         tool = get_mcp_registry().register_tool(
             server_id=body.server_id,
@@ -457,7 +469,7 @@ def approve_tool(
     body: ApproverRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     try:
         tool = get_mcp_registry().approve_tool(tool_id, body.approver_id)
         return tool.to_dict()
@@ -470,7 +482,7 @@ def list_tools(
     status: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.mcp_tool_security import get_mcp_registry, ToolStatus
+    from v4.security.mcp_tool_security import get_mcp_registry, ToolStatus
     s = None
     if status:
         try:
@@ -486,7 +498,7 @@ def authorize_tool_execution(
     body: ToolExecuteRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     record = get_mcp_registry().authorize_execution(
         tool_id=tool_id,
         agent_id=body.agent_id,
@@ -504,7 +516,7 @@ def list_tool_executions(
     agent_id: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.mcp_tool_security import get_mcp_registry
+    from v4.security.mcp_tool_security import get_mcp_registry
     return get_mcp_registry().get_executions(
         tool_id=tool_id,
         agent_id=agent_id,
@@ -518,7 +530,7 @@ def list_tool_executions(
 
 @trust_router.post("/governance/evaluate")
 def evaluate_governance(body: GovEvalRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.governance_approvals import get_governance_engine
+    from v4.security.governance_approvals import get_governance_engine
     result = get_governance_engine().evaluate(
         actor_id=body.actor_id,
         tenant_id=current_user["tenant_id"],
@@ -535,7 +547,7 @@ def list_gov_policies(
     operation_type: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.governance_approvals import get_governance_engine
+    from v4.security.governance_approvals import get_governance_engine
     return get_governance_engine().list_policies(operation_type=operation_type)
 
 
@@ -544,7 +556,7 @@ def get_approval_queue(
     status: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.governance_approvals import get_governance_engine, ApprovalStatus
+    from v4.security.governance_approvals import get_governance_engine, ApprovalStatus
     s = None
     if status:
         try:
@@ -560,7 +572,7 @@ def approve_governance_request(
     body: ApproverRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.governance_approvals import get_governance_engine
+    from v4.security.governance_approvals import get_governance_engine
     try:
         req = get_governance_engine().approve_request(request_id, body.approver_id, body.notes)
         return req.to_dict()
@@ -574,7 +586,7 @@ def reject_governance_request(
     body: RejectRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.governance_approvals import get_governance_engine
+    from v4.security.governance_approvals import get_governance_engine
     try:
         req = get_governance_engine().reject_request(request_id, body.rejector_id, body.reason)
         return req.to_dict()
@@ -592,7 +604,7 @@ def list_risks(
     severity: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.risk_register import get_risk_register, RiskCategory, Severity
+    from v4.security.risk_register import get_risk_register, RiskCategory, Severity
     cat = None
     sev = None
     try:
@@ -611,7 +623,7 @@ def list_risks(
 
 @trust_router.post("/risks", status_code=201)
 def add_risk(body: RiskAddRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.risk_register import get_risk_register, RiskCategory, Severity, Likelihood
+    from v4.security.risk_register import get_risk_register, RiskCategory, Severity, Likelihood
     try:
         entry = get_risk_register().add_risk(
             asset_type=body.asset_type,
@@ -635,7 +647,7 @@ def add_risk(body: RiskAddRequest, current_user: Dict = Depends(_get_current_use
 
 @trust_router.get("/risks/report")
 def get_risk_report(current_user: Dict = Depends(_get_current_user)):
-    from security.risk_register import get_risk_register
+    from v4.security.risk_register import get_risk_register
     return get_risk_register().generate_risk_report(current_user["tenant_id"])
 
 
@@ -645,7 +657,7 @@ def add_evidence(
     body: EvidenceAddRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.risk_register import get_risk_register
+    from v4.security.risk_register import get_risk_register
     evidence = get_risk_register().add_evidence(
         risk_id=risk_id,
         control_id=body.control_id,
@@ -666,7 +678,7 @@ def list_evidence(
     framework: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.risk_register import get_risk_register, ComplianceFramework
+    from v4.security.risk_register import get_risk_register, ComplianceFramework
     fw = None
     if framework:
         try:
@@ -688,7 +700,7 @@ def query_audit(
     limit: int = Query(100, le=500),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.policy_engine import get_audit_bus
+    from v4.security.policy_engine import get_audit_bus
     return get_audit_bus().query(
         tenant_id=current_user["tenant_id"],
         actor_id=actor_id,
@@ -700,7 +712,7 @@ def query_audit(
 
 @trust_router.get("/audit/stats")
 def audit_stats(current_user: Dict = Depends(_get_current_user)):
-    from security.policy_engine import get_audit_bus
+    from v4.security.policy_engine import get_audit_bus
     bus = get_audit_bus()
     all_events = bus.query(tenant_id=current_user["tenant_id"], limit=10000)
     decision_counts: Dict[str, int] = {}
@@ -723,7 +735,7 @@ def audit_stats(current_user: Dict = Depends(_get_current_user)):
 
 @trust_router.post("/agents/sessions", status_code=201)
 def create_agent_session(body: AgentSessionRequest, current_user: Dict = Depends(_get_current_user)):
-    from security.agent_runtime import get_agent_runtime
+    from v4.security.agent_runtime import get_agent_runtime
     runtime = get_agent_runtime()
     sess = runtime.create_session(
         agent_id=body.agent_id,
@@ -739,7 +751,7 @@ def create_agent_session(body: AgentSessionRequest, current_user: Dict = Depends
 
 @trust_router.get("/agents/sessions/{session_id}")
 def get_agent_session(session_id: str, current_user: Dict = Depends(_get_current_user)):
-    from security.agent_runtime import get_agent_runtime
+    from v4.security.agent_runtime import get_agent_runtime
     sess = get_agent_runtime().get_session(session_id)
     if not sess or sess.tenant_id != current_user["tenant_id"]:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -748,7 +760,7 @@ def get_agent_session(session_id: str, current_user: Dict = Depends(_get_current
 
 @trust_router.delete("/agents/sessions/{session_id}", status_code=204)
 def terminate_agent_session(session_id: str, current_user: Dict = Depends(_get_current_user)):
-    from security.agent_runtime import get_agent_runtime
+    from v4.security.agent_runtime import get_agent_runtime
     sess = get_agent_runtime().get_session(session_id)
     if not sess or sess.tenant_id != current_user["tenant_id"]:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -761,7 +773,7 @@ def assess_injection(
     body: InjectionAssessRequest,
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.agent_runtime import get_agent_runtime, InputSource
+    from v4.security.agent_runtime import get_agent_runtime, InputSource
     runtime = get_agent_runtime()
     try:
         source = InputSource(body.source)
@@ -776,5 +788,5 @@ def list_tool_records(
     agent_id: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from security.agent_runtime import get_agent_runtime
+    from v4.security.agent_runtime import get_agent_runtime
     return get_agent_runtime().get_tool_records(agent_id=agent_id)

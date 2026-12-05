@@ -20,59 +20,58 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from ..middleware.auth import get_current_user
+
 logger = logging.getLogger("orquanta.api.observability")
 
-obs_router = APIRouter(prefix="/api/v1/observability", tags=["Observability"])
+obs_router = APIRouter(
+    prefix="/api/v1/observability",
+    tags=["Observability"],
+    dependencies=[Depends(get_current_user)],
+)
 
-# ── Auth stub (compatible with existing Phase 1 JWT middleware) ───────────────
-def _get_auth():
-    """Lazy import to avoid circular dependency with api.middleware.auth"""
-    try:
-        from api.middleware.auth import get_current_user
-        return get_current_user
-    except Exception:
-        async def _noop():
-            return {"sub": "unknown", "org_id": "unknown", "role": "developer"}
-        return _noop
 
-def _auth_dep():
-    return Depends(_get_auth())
+def _resolve_tenant(requested: Optional[str], current_user: dict) -> Optional[str]:
+    """Enforce tenant isolation: non-admins can only query their own org_id."""
+    if current_user.get("role") in ("admin", "superadmin"):
+        return requested
+    return current_user.get("org_id") or current_user.get("sub")
 
 
 # ── Lazy service accessors ─────────────────────────────────────────────────────
 
 def _telemetry():
-    from observability.telemetry import get_telemetry_status
+    from ...observability.telemetry import get_telemetry_status
     return get_telemetry_status
 
 
 def _llm_obs():
-    from observability.llm_observability import get_llm_obs
+    from ...observability.llm_observability import get_llm_obs
     return get_llm_obs()
 
 
 def _sec_intel():
-    from observability.security_intelligence import get_security_intel
+    from ...observability.security_intelligence import get_security_intel
     return get_security_intel()
 
 
 def _agent_intel():
-    from observability.intelligence import get_agent_intel
+    from ...observability.intelligence import get_agent_intel
     return get_agent_intel()
 
 
 def _gpu_perf():
-    from observability.intelligence import get_gpu_perf
+    from ...observability.intelligence import get_gpu_perf
     return get_gpu_perf()
 
 
 def _cost_engine():
-    from observability.intelligence import get_cost_engine
+    from ...observability.intelligence import get_cost_engine
     return get_cost_engine()
 
 
 def _gov_reporting():
-    from observability.intelligence import get_gov_reporting
+    from ...observability.intelligence import get_gov_reporting
     return get_gov_reporting()
 
 
@@ -81,7 +80,7 @@ def _gov_reporting():
 @obs_router.get("/telemetry/status", summary="OpenTelemetry configuration status")
 async def get_telemetry_status():
     try:
-        from observability.telemetry import get_telemetry_status as gts
+        from ...observability.telemetry import get_telemetry_status as gts
         return gts()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -164,7 +163,7 @@ async def security_events(
     limit: int = Query(200, ge=1, le=1000),
 ):
     try:
-        from observability.security_intelligence import (
+        from ...observability.security_intelligence import (
             SecurityEventCategory, SecurityEventSeverity, SecurityEventStatus
         )
         cat = SecurityEventCategory(category) if category else None
@@ -206,7 +205,7 @@ async def resolve_event(
     status: str = Query("RESOLVED"),
 ):
     try:
-        from observability.security_intelligence import SecurityEventStatus
+        from ...observability.security_intelligence import SecurityEventStatus
         sta = SecurityEventStatus(status)
         event = _sec_intel().resolve_event(event_id, resolver_id, resolution, sta)
         if event is None:
@@ -380,7 +379,7 @@ async def ops_overview(tenant_id: Optional[str] = Query(None)):
     All estimated/heuristic data is explicitly labelled.
     """
     try:
-        from observability.telemetry import get_telemetry_status as gts
+        from ...observability.telemetry import get_telemetry_status as gts
         telemetry_status = gts()
 
         llm = _llm_obs().get_llm_summary(tenant_id=tenant_id, limit=500)

@@ -19,7 +19,9 @@ import tempfile
 import shutil
 import sqlite3
 from datetime import datetime, timezone, timedelta
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+
+import pytest
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -33,6 +35,21 @@ from v4.api.middleware.auth import (
     _USE_PG
 )
 import v4.api.middleware.auth as auth_module
+
+
+# ---------------------------------------------------------------------------
+# Redis blacklist mocking for tests
+#
+# Production auth remains fail-closed: when Redis is unavailable, tokens
+# carrying a jti are rejected with 401.  In the test environment there is no
+# live Redis, so we inject a fake blacklist client that always reports
+# "not revoked".  This keeps the production code path intact while allowing
+# authenticated request tests to run.
+# ---------------------------------------------------------------------------
+
+from v4.tests.test_helpers import mock_redis_blacklist, patch_all_db_modules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("mock_redis_blacklist", "patch_all_db_modules")
 
 
 def _make_temp_db():

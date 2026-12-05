@@ -8,6 +8,13 @@ live JSON messages as agents think, act, and observe.
 Authentication: Clients must supply a valid JWT token as a query parameter:
     ws://host/ws/agent-stream?token=<jwt>
 Connections without a valid token are rejected with code 4001.
+
+SECURITY NOTE: Passing the JWT as a query parameter means it may appear in
+HTTP access logs, proxy logs, browser history, and Referer headers. In
+production, terminate TLS at the ingress and configure access-log redaction
+for the `token` query parameter. An alternative is to pass the token via the
+`Sec-WebSocket-Protocol` header (e.g. `Sec-WebSocket-Protocol: bearer.<jwt>`),
+which is not logged by most access-log formats.
 """
 
 from __future__ import annotations
@@ -19,33 +26,47 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
-import jwt as _jwt
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Query
+
+# Single JWT authority: the same decode + user/org checks as HTTP requests.
+from ..middleware.auth import decode_token, load_user_context
 
 logger = logging.getLogger("orquanta.ws")
 router = APIRouter(tags=["WebSocket"])
-
-JWT_SECRET = os.getenv("JWT_SECRET_KEY", os.getenv("JWT_SECRET", "change-me-in-production"))
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 
 # Optional: allow public/demo access when explicitly configured
 WS_AUTH_REQUIRED = os.getenv("WS_AUTH_REQUIRED", "true").lower() != "false"
 
 
+def _extract_token(ws: WebSocket) -> str | None:
+    """Extract JWT from query param or Sec-WebSocket-Protocol header.
+
+    The query param is the documented method but may appear in access logs.
+    The Sec-WebSocket-Protocol header (format: bearer.<jwt>) is not logged
+    by most access-log formats and is preferred in production behind TLS.
+    """
+    token = ws.query_params.get("token")
+    if token:
+        return token
+    protocol = ws.headers.get("sec-websocket-protocol", "")
+    if protocol.startswith("bearer."):
+        return protocol[len("bearer."):]
+    return None
+
+
 def _verify_ws_token(token: str | None) -> dict | None:
-    """Decode and validate a JWT token for WebSocket auth.
-    Returns the decoded payload dict on success, None on failure.
+    """Validate a WebSocket JWT with the canonical HTTP token contract.
+
+    Returns the user payload (with org_id) or None. Enforces signature, expiry,
+    issuer/audience, token type, revocation (fail-closed) and that the user is
+    active and belongs to an organisation.
     """
     if not token:
         return None
     try:
-        payload = _jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        return payload
-    except _jwt.ExpiredSignatureError:
-        logger.warning("[WS] Rejected connection: token expired")
-        return None
-    except _jwt.InvalidTokenError as exc:
-        logger.warning(f"[WS] Rejected connection: invalid token ({exc})")
+        return load_user_context(decode_token(token))
+    except HTTPException as exc:
+        logger.warning(f"[WS] Rejected connection: {exc.detail}")
         return None
 
 
@@ -54,22 +75,46 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self._connections: list[WebSocket] = []
+        self._org_of: dict[int, str | None] = {}
 
-    async def connect(self, ws: WebSocket) -> None:
-        await ws.accept()
+    async def connect(self, ws: WebSocket, org_id: str | None = None, subprotocol: str | None = None) -> None:
+        if subprotocol:
+            await ws.accept(subprotocol=subprotocol)
+        else:
+            await ws.accept()
         self._connections.append(ws)
+        self._org_of[id(ws)] = org_id
+        try:
+            from ..prometheus_metrics import track_ws_connection
+            track_ws_connection(True)
+        except Exception:
+            pass
         logger.info(f"WebSocket connected. Total clients: {len(self._connections)}")
 
     def disconnect(self, ws: WebSocket) -> None:
         if ws in self._connections:
             self._connections.remove(ws)
+            try:
+                from ..prometheus_metrics import track_ws_connection
+                track_ws_connection(False)
+            except Exception:
+                pass
+        self._org_of.pop(id(ws), None)
         logger.info(f"WebSocket disconnected. Remaining clients: {len(self._connections)}")
 
     async def broadcast(self, message: dict[str, Any]) -> None:
-        """Broadcast a JSON message to all connected clients."""
+        """Broadcast a JSON message.
+
+        Tenant isolation: a message carrying ``organization_id`` is delivered
+        only to sockets authenticated for that organisation. Untagged messages
+        (platform-wide agent status / alerts) go to every client.
+        """
         data = json.dumps(message)
+        target_org = message.get("organization_id")
         dead: list[WebSocket] = []
-        for ws in self._connections:
+        for ws in list(self._connections):
+            if target_org is not None and self._org_of.get(id(ws)) != target_org:
+                continue
             try:
                 await ws.send_text(data)
             except Exception:
@@ -101,7 +146,8 @@ async def agent_stream(
 ) -> None:
     """WebSocket endpoint for live agent reasoning feed.
 
-    Requires a valid JWT token as the `token` query parameter.
+    Requires a valid JWT token as the `token` query parameter or via the
+    `Sec-WebSocket-Protocol: bearer.<jwt>` header.
     Example: ws://host/ws/agent-stream?token=<your-jwt>
 
     Message types sent by server:
@@ -117,8 +163,19 @@ async def agent_stream(
     - {"type": "ping"}                           -  keep-alive ping
     """
     # --- Authentication gate -------------------------------------------------
+    # Prefer Sec-WebSocket-Protocol header (not logged by access logs);
+    # fall back to query parameter for compatibility.
+    proto_header = ws.headers.get("sec-websocket-protocol", "")
+    subprotocol = None
+    for part in proto_header.split(","):
+        p = part.strip()
+        if p.startswith("bearer."):
+            subprotocol = p
+            break
+    effective_token = _extract_token(ws) or token
+    user_payload: dict | None = None
     if WS_AUTH_REQUIRED:
-        user_payload = _verify_ws_token(token)
+        user_payload = _verify_ws_token(effective_token)
         if user_payload is None:
             # Reject before accepting — sends HTTP 403 upgrade rejection
             await ws.close(code=4001)
@@ -132,7 +189,11 @@ async def agent_stream(
         logger.debug("[WS] Auth disabled (WS_AUTH_REQUIRED=false) — accepting connection")
     # -------------------------------------------------------------------------
 
-    await manager.connect(ws)
+    await manager.connect(
+        ws,
+        org_id=(user_payload or {}).get("org_id") if WS_AUTH_REQUIRED else None,
+        subprotocol=subprotocol,
+    )
     subscribed_goal: str | None = None
 
     # Send welcome message

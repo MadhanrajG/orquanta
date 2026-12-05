@@ -30,6 +30,8 @@ logger = logging.getLogger("orquanta.inference.gpu_compat")
 
 GPU_DB: Dict[str, Dict[str, Any]] = {
     # Data-centre
+    "b200":        {"vram_gb": 192, "tflops_fp16": 2250.0, "arch": "Blackwell", "gen": "sm_100"},
+    "h200-sxm":    {"vram_gb": 141, "tflops_fp16": 989.4, "arch": "Hopper",  "gen": "sm_90"},
     "h100-sxm":    {"vram_gb": 80,  "tflops_fp16": 989.4, "arch": "Hopper",  "gen": "sm_90"},
     "h100-pcie":   {"vram_gb": 80,  "tflops_fp16": 756.0, "arch": "Hopper",  "gen": "sm_90"},
     "a100-80gb":   {"vram_gb": 80,  "tflops_fp16": 312.0, "arch": "Ampere",  "gen": "sm_80"},
@@ -62,7 +64,9 @@ QUANT_VRAM_FACTOR: Dict[str, float] = {
     "fp32":  2.0,
     "bf16":  1.0,
     "fp16":  1.0,
+    "mxfp8": 0.53,
     "int8":  0.52,   # ~half + activations
+    "mxfp4": 0.282,
     "int4":  0.28,   # ~quarter + activations + overhead
     "gptq":  0.30,
     "awq":   0.28,

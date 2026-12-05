@@ -184,8 +184,15 @@ class JobRepo:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def get_by_id(self, job_id: str) -> Job | None:
-        result = await self.db.execute(select(Job).where(Job.id == job_id))
+    async def get_by_id(
+        self,
+        job_id: str,
+        organization_id: str | None = None,
+    ) -> Job | None:
+        q = select(Job).where(Job.id == job_id)
+        if organization_id is not None:
+            q = q.where(Job.organization_id == organization_id)
+        result = await self.db.execute(q)
         return result.scalar_one_or_none()
 
     async def create(
@@ -228,6 +235,7 @@ class JobRepo:
         exit_code: int | None = None,
         cost_usd: float | None = None,
         duration_seconds: float | None = None,
+        organization_id: str | None = None,
     ) -> None:
         vals: dict[str, Any] = {"status": status}
         if exit_code is not None:
@@ -240,7 +248,10 @@ class JobRepo:
             vals["started_at"] = datetime.now(timezone.utc)
         if status in ("completed", "failed", "cancelled"):
             vals["completed_at"] = datetime.now(timezone.utc)
-        await self.db.execute(update(Job).where(Job.id == job_id).values(**vals))
+        q = update(Job).where(Job.id == job_id)
+        if organization_id is not None:
+            q = q.where(Job.organization_id == organization_id)
+        await self.db.execute(q.values(**vals))
 
     async def list_by_org(
         self,

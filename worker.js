@@ -16,6 +16,8 @@
  *   PAGES_URL    = https://orquanta-app.pages.dev
  */
 
+import { landingPageRedesign } from "./landing_page.js";
+
 const SECURITY_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' fonts.googleapis.com; font-src 'self' fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self';",
   "X-Content-Type-Options": "nosniff",
@@ -44,7 +46,7 @@ const CORS_HEADERS = {
 
 // Routes that should be proxied to the FastAPI backend
 const API_PREFIXES = [
-  "/api/", "/auth/", "/health", "/docs", "/redoc",
+  "/api/", "/v1/", "/auth/", "/health", "/docs", "/redoc",
   "/openapi.json", "/metrics", "/providers/", "/goals",
   "/jobs", "/agents", "/demo", "/welcome", "/ws/",
   "/register", "/pricing", "/signup",
@@ -490,8 +492,8 @@ export default {
       return new Response(null, { status: 204, headers: { ...CORS_HEADERS, ...SECURITY_HEADERS } });
     }
 
-    // Root landing page  -  marketing page served at the edge
-    if (path === "/") return landingPage(env);
+    // Root landing page  -  redesigned marketing page served at the edge
+    if (path === "/" || path === "/index.html") return landingPageRedesign(env);
 
     // /status  -  beautiful HTML status page (fetches /api/health JSON from backend)
     if (path === "/status") {

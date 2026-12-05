@@ -30,7 +30,11 @@ class LLMProvider(str, Enum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GROQ = "groq"   # Groq  -  Llama3/Mixtral at 200+ tok/s, free tier: groq.com
-    MOCK = "mock"   # Used in tests / when no API key is set
+    BEDROCK = "bedrock"  # Amazon Bedrock — Amazon Ergo 1.0 (Converse API)
+    ERGO_SELF_HOSTED = "ergo_self_hosted"  # Self-hosted Amazon Ergo 1.0 (vLLM/SGLang)
+    OLLAMA = "ollama"
+    LOCAL_OPENAI = "local_openai"
+    MOCK = "mock"   # Used in tests / deterministic offline fallback when no LLM is reachable
     AUTO = "auto"   # Auto-detect best available provider
     NIM = "nim"     # NVIDIA Inference Microservices (Nemotron / Llama via NVIDIA API)
 
@@ -130,6 +134,12 @@ class LLMConfig(BaseModel):
     openai_model: str = Field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o"))
     anthropic_model: str = Field(default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022"))
     groq_model: str = Field(default_factory=lambda: os.getenv("GROQ_MODEL", "llama3-70b-8192"))
+    bedrock_model: str = Field(default_factory=lambda: os.getenv("BEDROCK_ERGO_MODEL_ID", "global.amazon.ergo-1.0"))
+    bedrock_region: str = Field(default_factory=lambda: os.getenv("AWS_BEDROCK_REGION") or os.getenv("AWS_REGION") or "us-east-1")
+    ollama_base_url: str = Field(default_factory=lambda: os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"))
+    ollama_model: str = Field(default_factory=lambda: os.getenv("OLLAMA_MODEL", ""))
+    local_llm_base_url: str = Field(default_factory=lambda: os.getenv("LOCAL_LLM_BASE_URL", "").strip().rstrip("/"))
+    local_llm_model: str = Field(default_factory=lambda: os.getenv("LOCAL_LLM_MODEL", ""))
     max_tokens: int = 2048
     temperature: float = 0.2
     timeout_seconds: int = 60
@@ -417,10 +427,36 @@ class LLMReasoningEngine:
             except ImportError:
                 logger.warning("groq package not installed  -  skipping Groq.")
 
+        # Try local Ollama & optional local OpenAI-compatible server (fast bounded probe)
+        self._ollama_available: bool = False
+        self._local_openai_available: bool = False
+        try:
+            from ..system.capabilities import _probe_ollama, _probe_local_openai_server
+            ol = _probe_ollama(timeout_s=0.5)
+            if ol.get("model_count", 0) > 0:
+                self._ollama_available = True
+                if not self.cfg.ollama_model:
+                    self.cfg.ollama_model = ol["models"][0]["name"]
+                logger.info(f"Local Ollama detected (model={self.cfg.ollama_model}).")
+            lo = _probe_local_openai_server(timeout_s=0.5)
+            if lo.get("reachable") and lo.get("models"):
+                self._local_openai_available = True
+                if not self.cfg.local_llm_model:
+                    self.cfg.local_llm_model = lo["models"][0]
+                logger.info(f"Local OpenAI-compatible LLM detected (model={self.cfg.local_llm_model}).")
+        except Exception:
+            pass
+
         # Auto-detect primary provider from available clients
-        # Priority: Groq (fastest/cheapest) -> OpenAI -> Anthropic -> Mock
+        # Priority: Local Ollama -> Local OpenAI -> Groq -> OpenAI -> Anthropic -> Deterministic Offline
         if self.cfg.provider == LLMProvider.AUTO:
-            if self._groq_client:
+            if self._ollama_available:
+                self.cfg.provider = LLMProvider.OLLAMA
+                logger.info("AUTO: Selected local Ollama as primary LLM provider (offline-capable).")
+            elif self._local_openai_available:
+                self.cfg.provider = LLMProvider.LOCAL_OPENAI
+                logger.info("AUTO: Selected local OpenAI-compatible endpoint as primary LLM provider.")
+            elif self._groq_client:
                 self.cfg.provider = LLMProvider.GROQ
                 logger.info("AUTO: Selected Groq as primary LLM provider (fastest free tier).")
             elif self._openai_client:
@@ -431,7 +467,17 @@ class LLMReasoningEngine:
                 logger.info("AUTO: Selected Anthropic as primary LLM provider.")
             else:
                 self.cfg.provider = LLMProvider.MOCK
-                logger.info("AUTO: No API keys found  -  using MOCK provider.")
+                logger.info("AUTO: No local or remote LLM reachable — using offline deterministic fallback.")
+        elif self.cfg.provider == LLMProvider.OLLAMA and not self._ollama_available:
+            logger.warning("Ollama requested but no local models reachable. Falling back.")
+            self.cfg.provider = LLMProvider.GROQ if self._groq_client else (
+                LLMProvider.OPENAI if self._openai_client else (
+                    LLMProvider.ANTHROPIC if self._anthropic_client else LLMProvider.MOCK
+                )
+            )
+        elif self.cfg.provider == LLMProvider.LOCAL_OPENAI and not self._local_openai_available:
+            logger.warning("Local OpenAI requested but unreachable. Falling back.")
+            self.cfg.provider = LLMProvider.MOCK
         elif self.cfg.provider == LLMProvider.GROQ and not self._groq_client:
             logger.warning("Groq requested but not available. Falling back.")
             self.cfg.provider = LLMProvider.OPENAI if self._openai_client else (
@@ -443,6 +489,15 @@ class LLMReasoningEngine:
         elif self.cfg.provider == LLMProvider.ANTHROPIC and not self._anthropic_client:
             logger.warning("Anthropic requested but not available. Falling back.")
             self.cfg.provider = LLMProvider.OPENAI if self._openai_client else LLMProvider.MOCK
+        elif self.cfg.provider == LLMProvider.BEDROCK:
+            from ..inference.bedrock_adapter import _has_default_aws_chain
+            if not _has_default_aws_chain():
+                logger.warning("Bedrock requested without AWS credential chain. Falling back to MOCK.")
+                self.cfg.provider = LLMProvider.MOCK
+        elif self.cfg.provider == LLMProvider.ERGO_SELF_HOSTED:
+            if not os.getenv("AMAZON_ERGO_SELF_HOSTED_URL", "").strip():
+                logger.warning("Ergo self-hosted requested without AMAZON_ERGO_SELF_HOSTED_URL. Falling back to MOCK.")
+                self.cfg.provider = LLMProvider.MOCK
 
         # Try NIM
         try:
@@ -457,6 +512,10 @@ class LLMReasoningEngine:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def has_real_llm(self) -> bool:
+        """Return True only when an actual local or remote LLM backend is active."""
+        return self.cfg.provider not in (LLMProvider.MOCK,)
 
     def _check_rate_limit(self, agent_name: str) -> None:
         """Sliding-window rate limit: raises if agent exceeds LLM_RATE_LIMIT_CALLS per window."""
@@ -536,19 +595,16 @@ class LLMReasoningEngine:
             logger.warning(f"[{agent_name}] {exc}  -  returning mock fallback.")
             return MOCK_RESPONSES.get(template_name, {"error": "rate_limited"})
 
-        # Short-circuit for mock provider  -  return rich template responses without any LLM call.
-        # _call_llm() in mock mode returns {"mock": True} which has no task data; this is correct.
+        # Offline deterministic fallback when no local or remote LLM is active.
+        # Never claim an LLM executed when provider is MOCK.
         if self.cfg.provider == LLMProvider.MOCK:
             import copy
-            logger.info(f"[{agent_name}] Calling LLM ({self.cfg.provider}) template='{template_name}'")
-            logger.info(f"[{agent_name}] LLM succeeded on attempt 1.")
-            # Record mock call success for telemetry
-            try:
-                from .self_improvement_engine import get_self_improvement_engine
-                get_self_improvement_engine().record_llm_call(template_name, True, True, 0.0)
-            except Exception:
-                pass
-            return copy.deepcopy(MOCK_RESPONSES.get(template_name, {"reasoning": "MOCK", "tasks": []}))
+            logger.info(f"[{agent_name}] Offline deterministic template='{template_name}' (no LLM active)")
+            payload = copy.deepcopy(MOCK_RESPONSES.get(template_name, {"reasoning": "Offline deterministic fallback", "tasks": []}))
+            if isinstance(payload, dict):
+                payload["_reasoning_mode"] = "offline_deterministic"
+                payload["_llm_used"] = False
+            return payload
 
         # Check for evolved template variant (A/B test routing)
         evolved_template = None
@@ -629,7 +685,21 @@ class LLMReasoningEngine:
 
         # Try primary provider
         primary_error = None
-        if self.cfg.provider == LLMProvider.GROQ and self._groq_client:
+        if self.cfg.provider == LLMProvider.OLLAMA and self._ollama_available:
+            try:
+                return await self._call_ollama(prompt)
+            except Exception as exc:
+                primary_error = exc
+                logger.warning(f"Ollama call failed: {exc}")
+
+        elif self.cfg.provider == LLMProvider.LOCAL_OPENAI and self._local_openai_available:
+            try:
+                return await self._call_local_openai(prompt)
+            except Exception as exc:
+                primary_error = exc
+                logger.warning(f"Local OpenAI call failed: {exc}")
+
+        elif self.cfg.provider == LLMProvider.GROQ and self._groq_client:
             try:
                 return await self._call_groq(prompt)
             except Exception as exc:
@@ -649,6 +719,20 @@ class LLMReasoningEngine:
             except Exception as exc:
                 primary_error = exc
                 logger.warning(f"Anthropic call failed: {exc}")
+
+        elif self.cfg.provider == LLMProvider.BEDROCK:
+            try:
+                return await self._call_bedrock(prompt)
+            except Exception as exc:
+                primary_error = exc
+                logger.warning(f"Bedrock Ergo call failed: {exc}")
+
+        elif self.cfg.provider == LLMProvider.ERGO_SELF_HOSTED:
+            try:
+                return await self._call_ergo_self_hosted(prompt)
+            except Exception as exc:
+                primary_error = exc
+                logger.warning(f"Self-hosted Ergo call failed: {exc}")
 
         # Try fallback providers in order: Groq -> OpenAI -> Anthropic
         if primary_error:
@@ -716,6 +800,82 @@ class LLMReasoningEngine:
             messages=[{"role": "user", "content": prompt}],
         )
         return response.content[0].text
+
+    async def _call_bedrock(self, prompt: str) -> str:
+        """Call Amazon Ergo 1.0 via Amazon Bedrock Converse API."""
+        from ..inference.bedrock_adapter import BedrockAdapter
+        from ..inference.adapters import ChatCompletionRequest
+        adapter = BedrockAdapter(region_name=self.cfg.bedrock_region, timeout_seconds=self.cfg.timeout_seconds)
+        creds = adapter.resolve_credentials("system", "system")
+        req = ChatCompletionRequest(
+            model=self.cfg.bedrock_model,
+            messages=[
+                {"role": "system", "content": "You are an expert AI orchestrator. Respond ONLY with valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=self.cfg.max_tokens,
+            temperature=self.cfg.temperature,
+        )
+        res = await adapter.chat_completion(req, creds)
+        return res.content
+
+    async def _call_ergo_self_hosted(self, prompt: str) -> str:
+        """Call self-hosted Amazon Ergo 1.0 endpoint (vLLM / SGLang)."""
+        from ..inference.ergo_self_hosted_adapter import ErgoSelfHostedAdapter
+        from ..inference.adapters import ChatCompletionRequest
+        adapter = ErgoSelfHostedAdapter(timeout_seconds=self.cfg.timeout_seconds)
+        creds = adapter.resolve_credentials("system", "system")
+        req = ChatCompletionRequest(
+            model="ergo/self-hosted",
+            messages=[
+                {"role": "system", "content": "You are an expert AI orchestrator. Respond ONLY with valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=self.cfg.max_tokens,
+            temperature=self.cfg.temperature,
+        )
+        res = await adapter.chat_completion(req, creds)
+        return res.content
+
+    async def _call_ollama(self, prompt: str) -> str:
+        """Call local Ollama /api/chat with structured JSON output."""
+        import httpx
+        url = f"{self.cfg.ollama_base_url}/api/chat"
+        payload = {
+            "model": self.cfg.ollama_model or "llama3.1:8b",
+            "stream": False,
+            "format": "json",
+            "messages": [
+                {"role": "system", "content": "You are an expert AI orchestrator. Respond ONLY with valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            "options": {"temperature": self.cfg.temperature},
+        }
+        async with httpx.AsyncClient(timeout=self.cfg.timeout_seconds) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            return data.get("message", {}).get("content", "{}")
+
+    async def _call_local_openai(self, prompt: str) -> str:
+        """Call a local OpenAI-compatible inference server (vLLM, LM Studio, llama.cpp)."""
+        import httpx
+        base = self.cfg.local_llm_base_url
+        url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
+        payload = {
+            "model": self.cfg.local_llm_model or "default",
+            "messages": [
+                {"role": "system", "content": "You are an expert AI orchestrator. Respond ONLY with valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            "max_tokens": self.cfg.max_tokens,
+            "temperature": self.cfg.temperature,
+        }
+        async with httpx.AsyncClient(timeout=self.cfg.timeout_seconds) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            return data["choices"][0]["message"]["content"]
 
     def _parse_json_response(self, raw: str) -> dict[str, Any]:
         """Parse JSON from LLM response, stripping markdown fences if needed."""

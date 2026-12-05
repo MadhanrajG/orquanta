@@ -29,15 +29,25 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from ..middleware.auth import get_current_user as _real_get_current_user
+
 bench_router = APIRouter(prefix="/api/v1/benchmarks", tags=["benchmarks"])
 
 
 # ---------------------------------------------------------------------------
-# Auth dependency stub
+# Auth dependency — enforces real JWT auth and maps the authenticated identity
+# to the tenant_id/user_id contract these endpoints expect.
 # ---------------------------------------------------------------------------
 
-def _get_current_user() -> Dict[str, Any]:
-    return {"user_id": "demo-user", "tenant_id": "default"}
+async def _get_current_user(
+    current_user: Dict[str, Any] = Depends(_real_get_current_user),
+) -> Dict[str, Any]:
+    return {
+        "user_id": current_user.get("sub", ""),
+        "tenant_id": current_user.get("org_id") or current_user.get("sub", ""),
+        "role": current_user.get("role", "user"),
+        "email": current_user.get("email", ""),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -64,13 +74,13 @@ def start_benchmark(body: BenchmarkRequest, current_user: Dict = Depends(_get_cu
     Start a benchmark run against a deployment.
     If deployment is not real (is_real=False), result will carry is_mock=True.
     """
-    from inference.benchmark_engine import BenchmarkConfig, BenchmarkRunner
+    from v4.inference.benchmark_engine import BenchmarkConfig, BenchmarkRunner
 
     # Check deployment exists and is ready (best-effort; not all deployments tracked)
     endpoint_url = ""
     is_real = False
     try:
-        from inference.engine_interface import _DEPLOYMENTS
+        from v4.inference.engine_interface import _DEPLOYMENTS
         dep = _DEPLOYMENTS.get(body.deployment_id)
         if dep is None:
             # Allow benchmark to run in mock mode against unknown deployment IDs
@@ -113,7 +123,7 @@ def list_benchmarks(
     model_id: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from inference.benchmark_engine import list_benchmarks as _list
+    from v4.inference.benchmark_engine import list_benchmarks as _list
     results = _list(model_id=model_id)
     return [r.to_dict() for r in results]
 
@@ -124,7 +134,7 @@ def compare_benchmarks(
     b: str = Query(..., description="Benchmark ID B"),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from inference.benchmark_engine import compare_benchmarks as _cmp
+    from v4.inference.benchmark_engine import compare_benchmarks as _cmp
     from dataclasses import asdict
     result = _cmp(a, b)
     if result is None:
@@ -137,14 +147,14 @@ def leaderboard(
     model_id: Optional[str] = Query(None),
     current_user: Dict = Depends(_get_current_user),
 ):
-    from inference.benchmark_engine import get_leaderboard
+    from v4.inference.benchmark_engine import get_leaderboard
     results = get_leaderboard(model_id=model_id)
     return [r.to_dict() for r in results]
 
 
 @bench_router.get("/{benchmark_id}")
 def get_benchmark(benchmark_id: str, current_user: Dict = Depends(_get_current_user)):
-    from inference.benchmark_engine import get_benchmark as _get
+    from v4.inference.benchmark_engine import get_benchmark as _get
     result = _get(benchmark_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Benchmark not found")

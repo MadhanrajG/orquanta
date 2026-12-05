@@ -31,6 +31,8 @@ from datetime import datetime, timezone, timedelta
 
 import pytest
 
+from v4.tests.test_helpers import alembic_config, integration_required, redact_url
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 # ── Skip if PostgreSQL is not available ──────────────────────────────────────
@@ -57,8 +59,8 @@ except Exception:
     pg_available = False
 
 skip_no_pg = pytest.mark.skipif(
-    not pg_available,
-    reason=f"PostgreSQL not available at {POSTGRES_TEST_URL} (install via: docker compose -f docker-compose.dev.yml up postgres)",
+    not pg_available and not integration_required(),
+    reason=f"PostgreSQL not available at {redact_url(POSTGRES_TEST_URL)} (install via: docker compose -f docker-compose.dev.yml up postgres)",
 )
 
 
@@ -81,7 +83,7 @@ def _run_migrations(db_url: str) -> None:
     """Run alembic migrations 001 → head against the given DB URL."""
     from alembic.config import Config
     from alembic import command
-    cfg = Config("alembic.ini")
+    cfg = alembic_config()
     cfg.set_main_option("sqlalchemy.url", db_url)
     command.upgrade(cfg, "head")
 
@@ -125,7 +127,7 @@ class TestPostgreSQLMigration:
             from alembic.config import Config
             from alembic import command
             from alembic.script import ScriptDirectory
-            cfg = Config("alembic.ini")
+            cfg = alembic_config()
             cfg.set_main_option("sqlalchemy.url", test_url)
             script = ScriptDirectory.from_config(cfg)
             heads = script.get_heads()
@@ -176,7 +178,7 @@ class TestPostgreSQLMigration:
             test_url = _PG_URL_FOR_PSYCOPG2.rsplit("/", 1)[0] + f"/{tmp_db}"
             from alembic.config import Config
             from alembic import command
-            cfg = Config("alembic.ini")
+            cfg = alembic_config()
             cfg.set_main_option("sqlalchemy.url", test_url)
 
             # Apply head (all migrations 001-004)
@@ -197,7 +199,7 @@ class TestPostgreSQLMigration:
             cur2.execute("SELECT version_num FROM alembic_version")
             row = cur2.fetchone()
             from alembic.script import ScriptDirectory
-            script = ScriptDirectory.from_config(Config("alembic.ini"))
+            script = ScriptDirectory.from_config(alembic_config())
             assert row["version_num"] == script.get_current_head(), \
                 f"Alembic version {row['version_num']} != head {script.get_current_head()}"
             conn2.close()
@@ -553,7 +555,11 @@ class TestPostgreSQLJobDbModule:
         import importlib
         from v4.execution import job_db
 
-        # Override to use PostgreSQL
+        # Override to use PostgreSQL (save originals so subsequent tests aren't corrupted)
+        _orig_db_file = getattr(job_db, "_DB_FILE", None)
+        _orig_db_url = getattr(job_db, "DATABASE_URL", "")
+        _orig_use_pg = getattr(job_db, "USE_PG", False)
+        _orig_ph = getattr(job_db, "PH", "?")
         job_db.DATABASE_URL = _PG_URL_FOR_PSYCOPG2
         job_db.USE_PG = True
         job_db.PH = "%s"
@@ -607,7 +613,17 @@ class TestPostgreSQLJobDbModule:
             assert ok_wrong_org is False, "Wrong organization should not find the job"
         finally:
             conn.close()
-            # Reset job_db to avoid affecting other tests
-            job_db.DATABASE_URL = os.getenv("DATABASE_URL", "")
-            job_db.USE_PG = job_db.DATABASE_URL.startswith(("postgresql://", "postgres://"))
-            job_db.PH = "%s" if job_db.USE_PG else "?"
+            # Reset job_db cleanly without losing psycopg2/asyncpg URL prefixes
+            if _orig_db_file is not None:
+                job_db._DB_FILE = _orig_db_file
+            job_db.DATABASE_URL = _orig_db_url
+            job_db.USE_PG = _orig_use_pg
+            job_db.PH = _orig_ph
+
+
+
+def test_integration_service_reachable():
+    """Fails (never skips) in CI when ORQUANTA_REQUIRE_INTEGRATION=1 and PostgreSQL is down."""
+    if not integration_required() and not pg_available:
+        pytest.skip("PostgreSQL not available and integration not required")
+    assert pg_available, "PostgreSQL service required for this job is not reachable"

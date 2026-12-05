@@ -70,6 +70,9 @@ except ImportError:
 SERVICE_NAME_VALUE = os.getenv("OTEL_SERVICE_NAME", "orquanta-api")
 OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")  # e.g. http://localhost:4317
 OTEL_ENABLED = os.getenv("OTEL_ENABLED", "true").lower() == "true"
+# Console span/metric exporters are opt-in: they dump verbose JSON to stdout and
+# can flood logs. Enable only for local debugging (OTEL_CONSOLE_EXPORT=true).
+OTEL_CONSOLE_EXPORT = os.getenv("OTEL_CONSOLE_EXPORT", "false").lower() == "true"
 
 # Redaction patterns — applied to ALL span attributes before recording
 _REDACT_PATTERNS: list[tuple[re.Pattern, str]] = [
@@ -133,10 +136,12 @@ def setup_telemetry(app: Any = None) -> None:
             exporter = OTLPSpanExporter(endpoint=OTLP_ENDPOINT, insecure=True)
             span_processors.append(BatchSpanProcessor(exporter))
             logger.info(f"[Telemetry] OTLP trace export → {OTLP_ENDPOINT}")
-        else:
-            # Console exporter in development; replace with OTLP in production
+        elif OTEL_CONSOLE_EXPORT:
+            # Console exporter only when explicitly opted in (local debugging).
             span_processors.append(BatchSpanProcessor(ConsoleSpanExporter()))
-            logger.info("[Telemetry] Console span exporter active (set OTEL_EXPORTER_OTLP_ENDPOINT for OTLP)")
+            logger.info("[Telemetry] Console span exporter active (OTEL_CONSOLE_EXPORT=true)")
+        else:
+            logger.info("[Telemetry] No trace exporter configured (set OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_CONSOLE_EXPORT=true)")
 
         _tracer_provider = TracerProvider(resource=resource)
         for processor in span_processors:
@@ -145,11 +150,15 @@ def setup_telemetry(app: Any = None) -> None:
         _tracer = trace.get_tracer("orquanta", schema_url="https://opentelemetry.io/schemas/1.21.0")
 
         # ── Meter provider ──────────────────────────────────────────────────
-        metric_reader = PeriodicExportingMetricReader(
-            ConsoleMetricExporter(),
-            export_interval_millis=60_000,
-        )
-        _meter_provider = MeterProvider(resource=resource, metric_readers=[metric_reader])
+        metric_readers = []
+        if OTEL_CONSOLE_EXPORT:
+            metric_readers.append(
+                PeriodicExportingMetricReader(
+                    ConsoleMetricExporter(), export_interval_millis=60_000
+                )
+            )
+            logger.info("[Telemetry] Console metric exporter active (OTEL_CONSOLE_EXPORT=true)")
+        _meter_provider = MeterProvider(resource=resource, metric_readers=metric_readers)
         otel_metrics.set_meter_provider(_meter_provider)
         _meter = otel_metrics.get_meter("orquanta")
 

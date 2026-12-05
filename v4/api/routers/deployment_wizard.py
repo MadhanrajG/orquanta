@@ -29,6 +29,9 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from ..middleware.auth import get_current_user as _real_get_current_user
+from ...database.persistence import get_wizard_session_record, save_wizard_session
+
 wizard_router = APIRouter(prefix="/api/v1/wizard", tags=["deployment-wizard"])
 
 # ---------------------------------------------------------------------------
@@ -81,15 +84,20 @@ _SESSIONS: Dict[str, WizardSession] = {}
 
 
 # ---------------------------------------------------------------------------
-# Auth dependency (compatible with existing auth pattern)
+# Auth dependency — enforces real JWT auth and maps the authenticated identity
+# to the tenant_id/user_id/role contract these endpoints expect. The previous
+# hardcoded stub collapsed every caller into a shared "default" tenant.
 # ---------------------------------------------------------------------------
 
-def _get_current_user(request: Any = None) -> Dict[str, Any]:
-    """
-    Lightweight auth stub compatible with existing JWT middleware.
-    In production the existing verify_token dependency populates this.
-    """
-    return {"user_id": "demo-user", "tenant_id": "default", "role": "user"}
+async def _get_current_user(
+    current_user: Dict[str, Any] = Depends(_real_get_current_user),
+) -> Dict[str, Any]:
+    return {
+        "user_id": current_user.get("sub", ""),
+        "tenant_id": current_user.get("org_id") or current_user.get("sub", ""),
+        "role": current_user.get("role", "user"),
+        "email": current_user.get("email", ""),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -124,14 +132,26 @@ class StepDeployRequest(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _persist_session(sess: WizardSession) -> None:
+    _SESSIONS[sess.session_id] = sess
+    save_wizard_session(sess.to_dict())
+
+
 def _get_session(session_id: str, current_user: Dict) -> WizardSession:
-    sess = _SESSIONS.get(session_id)
+    row = get_wizard_session_record(session_id)
+    if row is not None:
+        sess = WizardSession(**row)
+        _SESSIONS[session_id] = sess
+    else:
+        sess = _SESSIONS.get(session_id)
     if not sess:
         raise HTTPException(status_code=404, detail="Wizard session not found")
     if sess.user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Access denied: session belongs to another user")
     if sess.is_expired():
         sess.status = "expired"
+        sess.touch()
+        _persist_session(sess)
         raise HTTPException(status_code=410, detail="Wizard session has expired")
     if sess.status == "cancelled":
         raise HTTPException(status_code=409, detail="Session was cancelled")
@@ -155,7 +175,7 @@ def _require_step(sess: WizardSession, required_step: int):
 def create_session(current_user: Dict = Depends(_get_current_user)):
     sid = str(uuid.uuid4())
     sess = WizardSession(session_id=sid, user_id=current_user["user_id"])
-    _SESSIONS[sid] = sess
+    _persist_session(sess)
     return sess.to_dict()
 
 
@@ -170,7 +190,7 @@ def step_model(session_id: str, body: StepModelRequest, current_user: Dict = Dep
     sess = _get_session(session_id, current_user)
     # Validate model exists in registry
     try:
-        from inference.model_registry import _REGISTRY
+        from v4.inference.model_registry import _REGISTRY
         if body.model_id not in _REGISTRY:
             raise HTTPException(status_code=422, detail=f"Model '{body.model_id}' not found in registry")
     except ImportError:
@@ -179,6 +199,7 @@ def step_model(session_id: str, body: StepModelRequest, current_user: Dict = Dep
     sess.model_id = body.model_id
     sess.step = max(sess.step, 2)
     sess.touch()
+    _persist_session(sess)
     return sess.to_dict()
 
 
@@ -190,15 +211,25 @@ def step_engine(session_id: str, body: StepEngineRequest, current_user: Dict = D
     # Run compatibility check
     compat_result: Dict[str, Any] = {"compatible": True, "notes": [], "is_mock": True}
     try:
-        from inference.gpu_compatibility import GPUCompatibilityEngine
-        engine = GPUCompatibilityEngine()
+        from v4.inference.gpu_compatibility import check_compatibility
+        from v4.inference.model_registry import get_model
         if sess.model_id:
-            result = engine.check_compatibility(sess.model_id, body.gpu_model, body.quantisation)
+            model = get_model(sess.model_id)
+            result = check_compatibility(
+                model_id=sess.model_id,
+                gpu_model=body.gpu_model,
+                gpu_count=body.gpu_count,
+                quantisation=body.quantisation,
+                engine=body.engine,
+                vram_fp16_gb=model.vram_fp16_gb if model else None,
+                param_count_str=model.param_count if model else None,
+            )
             compat_result = {
-                "compatible": result.get("compatible", True),
-                "notes": result.get("notes", []),
-                "vram_required_gb": result.get("vram_required_gb"),
-                "vram_available_gb": result.get("vram_available_gb"),
+                "compatible": result.status != "incompatible",
+                "status": result.status,
+                "notes": result.reasons + result.constraints + result.warnings,
+                "vram_required_gb": result.estimated_vram_required_gb,
+                "vram_available_gb": result.total_vram_available_gb,
                 "is_mock": False,
             }
     except Exception as exc:
@@ -211,6 +242,7 @@ def step_engine(session_id: str, body: StepEngineRequest, current_user: Dict = D
     sess.compatibility_result = compat_result
     sess.step = max(sess.step, 3)
     sess.touch()
+    _persist_session(sess)
     return sess.to_dict()
 
 
@@ -232,6 +264,7 @@ def step_provider(session_id: str, body: StepProviderRequest, current_user: Dict
     sess.cost_estimate_usd = cost_estimate
     sess.step = max(sess.step, 4)
     sess.touch()
+    _persist_session(sess)
     return {**sess.to_dict(), "cost_estimate_per_gpu_hour_usd": cost_estimate}
 
 
@@ -242,31 +275,35 @@ def step_review(session_id: str, body: StepReviewRequest, current_user: Dict = D
 
     # Run governance evaluation
     governance_result: Dict[str, Any] = {
-        "decision": "APPROVED",
-        "reasons": ["No governance engine available; default allow."],
-        "approver_required": False,
+        "decision": "REQUIRES_REVIEW",
+        "reasons": ["Governance engine unavailable."],
+        "approver_required": True,
         "is_mock": True,
     }
     try:
-        from inference.governance import GovernanceEngine, DeploymentRequest as GovReq
-        gov = GovernanceEngine()
-        req = GovReq(
-            model_id=sess.model_id or "",
-            engine=sess.engine or "",
-            quantisation=sess.quantisation or "none",
-            gpu_model=sess.gpu_model or "unknown",
-            gpu_count=sess.gpu_count,
-            provider=sess.provider or "unknown",
-            region=sess.region or "unknown",
-            requester_user_id=current_user["user_id"],
-            tenant_id=current_user.get("tenant_id", "default"),
+        from v4.inference.governance import get_governance_engine
+        from v4.inference.model_registry import get_model, get_licence_info
+        gov = get_governance_engine()
+        model_id = sess.model_id or ""
+        if model_id and gov.get_policy(model_id) is None:
+            model = get_model(model_id)
+            if model:
+                gov.verify_licence(
+                    model_id=model_id,
+                    licence=model.licence,
+                    licence_info=get_licence_info(model.licence),
+                    verified_by=current_user["user_id"],
+                )
+        evaluation = gov.evaluate_deployment(
+            model_id=model_id,
+            purpose="commercial",
+            actor_id=current_user["user_id"],
         )
-        evaluation = gov.evaluate_deployment(req)
         governance_result = {
-            "decision": evaluation.decision,
+            "decision": evaluation.decision.value,
             "reasons": evaluation.reasons,
-            "approver_required": evaluation.decision == "REQUIRES_REVIEW",
-            "policy_id": evaluation.policy_id,
+            "approver_required": evaluation.requires_human_approval,
+            "risk_level": evaluation.risk_level.value,
             "is_mock": False,
         }
     except Exception as exc:
@@ -275,6 +312,7 @@ def step_review(session_id: str, body: StepReviewRequest, current_user: Dict = D
     sess.governance_decision = governance_result
     sess.step = max(sess.step, 5)
     sess.touch()
+    _persist_session(sess)
     return sess.to_dict()
 
 
@@ -297,33 +335,36 @@ def step_deploy(session_id: str, body: StepDeployRequest, current_user: Dict = D
     if sess.user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Tenant isolation: deploy denied")
 
-    # Submit deployment (integrate with existing durable job engine if available)
-    deployment_id = str(uuid.uuid4())
-    is_mock = True
-    try:
-        from api.routers.inference import _start_deployment_internal
-        result = _start_deployment_internal(
-            model_id=sess.model_id,
-            engine=sess.engine,
-            gpu_model=sess.gpu_model,
-            gpu_count=sess.gpu_count,
-            provider=sess.provider,
-        )
-        deployment_id = result.get("deployment_id", deployment_id)
-        is_mock = result.get("is_mock", True)
-    except Exception:
-        pass  # Deployment engine not yet wired; use mock ID
+    # Submit deployment through the canonical inference deployment creator
+    from .inference import create_model_deployment
+    result = create_model_deployment(
+        model_id=sess.model_id or "",
+        engine=sess.engine or "vllm",
+        quantisation=sess.quantisation or "int8",
+        gpu_model=sess.gpu_model or "a100-80gb",
+        gpu_count=sess.gpu_count,
+        provider=sess.provider or "runpod",
+        region=sess.region or "us-east-1",
+        user_id=current_user["user_id"],
+        org_id=current_user.get("tenant_id", "default"),
+    )
+    deployment_id = result["deployment_id"]
+    is_mock = not result.get("is_real", False)
 
     sess.deployment_id = deployment_id
     sess.status = "completed"
     sess.touch()
+    _persist_session(sess)
 
     return {
         **sess.to_dict(),
         "deployment_id": deployment_id,
+        "deployment": result,
         "is_mock": is_mock,
-        "message": "Deployment submitted. Monitor status via /api/v1/deployments/{deployment_id}"
-        if not is_mock else "Mock deployment created (no live GPU allocated).",
+        "message": (
+            f"Deployment submitted. Monitor status via /api/v1/deployments/{deployment_id}"
+            if not is_mock else "Mock deployment created (USE_REAL_PROVIDERS=false — no live GPU allocated)."
+        ),
     }
 
 
@@ -332,4 +373,5 @@ def cancel_session(session_id: str, current_user: Dict = Depends(_get_current_us
     sess = _get_session(session_id, current_user)
     sess.status = "cancelled"
     sess.touch()
+    _persist_session(sess)
     return None

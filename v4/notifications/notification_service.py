@@ -433,7 +433,7 @@ class NotificationService:
         if event.idempotency_key:
             return event.idempotency_key
         raw = f"{event.user_id}:{event.type}:{sorted(event.data.items())}"
-        return hashlib.md5(raw.encode()).hexdigest()
+        return hashlib.sha256(raw.encode()).hexdigest()
 
     @staticmethod
     def _new_id() -> str:
