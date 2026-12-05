@@ -1011,10 +1011,15 @@ def get_job_events(
         events = []
         for r in rows:
             d = dict(r)
-            try:
-                d["payload"] = json.loads(d.get("payload") or "{}")
-            except Exception:
-                d["payload"] = {}
+            raw = d.get("payload")
+            if isinstance(raw, (dict, list)):
+                # psycopg2 returns jsonb columns already deserialized.
+                d["payload"] = raw
+            else:
+                try:
+                    d["payload"] = json.loads(raw or "{}")
+                except Exception:
+                    d["payload"] = {}
             events.append(d)
         return events
     except Exception as exc:

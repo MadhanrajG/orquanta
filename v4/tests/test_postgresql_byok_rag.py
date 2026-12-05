@@ -89,6 +89,14 @@ def _org(url):
     return org
 
 
+def _user(url, org=None):
+    user = str(uuid.uuid4())
+    _query(url, "INSERT INTO users (id, organization_id, email, hashed_password, role, is_active, created_at, updated_at) "
+                "VALUES (%s, %s, %s, 'x', 'user', true, now(), now())",
+           (user, org, "user-" + user[:8] + "@example.com"))
+    return user
+
+
 def test_migration_chain_reaches_single_head_and_is_idempotent(pg_url):
     from alembic import command
     from alembic.script import ScriptDirectory
@@ -112,7 +120,8 @@ def test_byok_lifecycle_on_postgresql_booleans(pg_modules):
     from v4.inference.byok_manager import BYOKCredentialManager
 
     url = pg_modules
-    org, user = _org(url), str(uuid.uuid4())
+    org = _org(url)
+    user = _user(url, org)
     m = BYOKCredentialManager()
     cred = m.add_credential(org, user, "groq", "prod", "gsk_secret_value_123")
     assert [c["id"] for c in m.list_credentials(org, user_id=user, provider_id="groq", strict=True)] == [cred["id"]]
@@ -132,7 +141,9 @@ def test_rag_persistence_scoped_delete_on_postgresql(pg_modules):
     from v4.database import rag_persistence as rp
 
     url = pg_modules
-    org_a, org_b, user = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    org_a = str(uuid.uuid4())
+    org_b = _org(url)
+    user = _user(url, org_b)
     doc = str(uuid.uuid4())
     rp.create_document(document_id=doc, organization_id=org_b, user_id=user, filename="b.txt",
                        content_type="text/plain", size_bytes=10, chunk_count=1)
@@ -147,7 +158,8 @@ def test_rag_persistence_scoped_delete_on_postgresql(pg_modules):
 def test_workspace_tables_from_migration_work_on_postgresql(pg_modules):
     from v4.database import workspace_persistence as wp
 
-    org, user = str(uuid.uuid4()), str(uuid.uuid4())
+    org = _org(url)
+    user = _user(url, org)
     p = wp.create_project(organization_id=org, user_id=user, name="P")
     assert [x["id"] for x in wp.list_projects(user, organization_id=org)] == [p["id"]]
     wp.create_usage_record(user_id=user, organization_id=org, provider="groq", model="m",

@@ -350,6 +350,7 @@ def test_jwt_manager_revoke_token_blacklists_jti():
     token = _make_token()
     payload = jwt.decode(
         token, JWT_SECRET, algorithms=[JWT_ALGORITHM],
+        audience=JWT_AUDIENCE,
         options={"verify_exp": False},
     )
     jti = payload["jti"]

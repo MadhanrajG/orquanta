@@ -419,6 +419,7 @@ class TestPostgreSQLLeaseFencing:
                     organization_id TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'queued',
                     celery_task_id TEXT,
+                    failure_reason TEXT,
                     lease_generation INTEGER NOT NULL DEFAULT 0,
                     worker_lease_expiry TIMESTAMP,
                     created_at TIMESTAMP NOT NULL DEFAULT NOW()

@@ -247,7 +247,12 @@ if _CELERY_AVAILABLE:
             for row in rows:
                 d = dict(row)
                 try:
-                    payload = json.loads(d.get("payload") or "{}")
+                    raw_payload = d.get("payload")
+                    if isinstance(raw_payload, (dict, list)):
+                        # psycopg2 returns jsonb columns already deserialized.
+                        payload = raw_payload
+                    else:
+                        payload = json.loads(raw_payload or "{}")
                     event_type = d["event_type"]
 
                     if event_type == "submit_job":

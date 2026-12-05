@@ -89,3 +89,11 @@ celery_app.conf.update(
         "max_retries": 5,
     },
 )
+
+# Eagerly import the task modules listed in `include` so their @task
+# decorators run and the tasks appear in `celery_app.tasks` in every
+# context — worker, beat, and test/inspection — not only after a worker
+# boots. Without this, `celery_app.tasks` is empty for reconciler/provider
+# tasks until the worker imports them, so registration assertions and
+# external introspection fail. Imports are idempotent and cached.
+celery_app.loader.import_default_modules()
