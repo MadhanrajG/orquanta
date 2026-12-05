@@ -1,0 +1,100 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const SRC_DIR = path.resolve('src')
+const PAGES_DIR = path.join(SRC_DIR, 'pages')
+
+test('All sidebar routes in AppShell resolve in App.jsx', () => {
+  const appSrc = fs.readFileSync(path.join(SRC_DIR, 'App.jsx'), 'utf8')
+  const shellSrc = fs.readFileSync(path.join(SRC_DIR, 'components', 'AppShell.jsx'), 'utf8')
+
+  const definedRoutes = new Set(
+    [...appSrc.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1])
+  )
+  assert.ok(definedRoutes.has('/'), 'Root dashboard route must exist')
+  assert.ok(definedRoutes.has('/playground'), 'Playground route must exist')
+  assert.ok(definedRoutes.has('/billing'), 'Billing route must exist')
+  assert.ok(definedRoutes.has('/admin'), 'Admin route must exist')
+
+  const navTargets = [...shellSrc.matchAll(/(?:to|to2):\s*'([^']+)'/g)].map((m) => m[1])
+  for (const route of navTargets) {
+    if (route === '/security' || route === '/governance') continue // aliased via to2
+    assert.ok(definedRoutes.has(route), `Sidebar target "${route}" missing from App.jsx <Routes>`)
+  }
+})
+
+test('BillingPage fails closed when Stripe gateway is unconfigured', () => {
+  const billingSrc = fs.readFileSync(path.join(PAGES_DIR, 'BillingPage.jsx'), 'utf8')
+  assert.match(billingSrc, /Billing Not Configured/)
+  assert.match(billingSrc, /disabled=\{[^}]*!stripeReady/)
+})
+
+test('PlaygroundPage & CodeStudioPage distinguish non-generative models cleanly', () => {
+  const playgroundSrc = fs.readFileSync(path.join(PAGES_DIR, 'PlaygroundPage.jsx'), 'utf8')
+  assert.match(playgroundSrc, /chat_generation_capable/)
+  assert.match(playgroundSrc, /\/api\/v1\/conversations/)
+  assert.match(playgroundSrc, /\/api\/v1\/messages/)
+  assert.match(playgroundSrc, /Non-generative model selected/)
+
+  const codeSrc = fs.readFileSync(path.join(PAGES_DIR, 'CodeStudioPage.jsx'), 'utf8')
+  assert.match(codeSrc, /chat_generation_capable/)
+  assert.match(codeSrc, /task !== 'embeddings'/)
+})
+
+test('Workspace SSE streaming captures provider metadata dynamically and imports LogOut', () => {
+  const wsSrc = fs.readFileSync(path.join(PAGES_DIR, 'Workspace.jsx'), 'utf8')
+  assert.match(wsSrc, /streamMeta/)
+  assert.match(wsSrc, /\bLogOut\b.*lucide-react|lucide-react.*\bLogOut\b/s)
+  assert.doesNotMatch(wsSrc, /provider:\s*inferenceMode === 'real'\s*\?\s*'groq'\s*:\s*'mock'/)
+})
+
+test('No hardcoded localhost API URLs in production pages', () => {
+  const files = fs.readdirSync(PAGES_DIR).filter((f) => f.endsWith('.jsx'))
+  assert.ok(files.length >= 25, `Expected >=25 page modules, got ${files.length}`)
+  for (const file of files) {
+    const content = fs.readFileSync(path.join(PAGES_DIR, file), 'utf8')
+    assert.doesNotMatch(content, /http:\/\/localhost:\d+/, `${file} must not hardcode localhost API URL`)
+  }
+})
+
+test('CommandPalette renders proper directional and Enter keycap hints', () => {
+  const cpSrc = fs.readFileSync(path.join(SRC_DIR, 'components', 'CommandPalette.jsx'), 'utf8')
+  assert.match(cpSrc, /cmd\.shortcut\.split\(' '\)/)
+  assert.match(cpSrc, /<Kbd>Enter<\/Kbd>/)
+})
+
+test('Amazon Ergo 1.0 integration wired into Model Hub, Provider Keys, and Agent Studio', () => {
+  const mhSrc = fs.readFileSync(path.join(PAGES_DIR, 'ModelHubPage.jsx'), 'utf8')
+  assert.match(mhSrc, /\/api\/v1\/models\/ergo\/status/)
+  assert.match(mhSrc, /global\.amazon\.ergo-1\.0/)
+
+  const pkSrc = fs.readFileSync(path.join(PAGES_DIR, 'ProviderKeysPage.jsx'), 'utf8')
+  assert.match(pkSrc, /bedrock/)
+  assert.match(pkSrc, /ergo_self_hosted/)
+
+  const studioSrc = fs.readFileSync(path.join(SRC_DIR, 'components', 'ErgoStudioPanel.jsx'), 'utf8')
+  assert.match(studioSrc, /\/api\/v1\/agents\/ergo\/execute/)
+  assert.match(studioSrc, /amazon-ergo-1\.0/)
+})
+
+test('ModelHubPage Deploy CTA routes to /deploy wizard without Phase 3F placeholder', () => {
+  const mhSrc = fs.readFileSync(path.join(PAGES_DIR, 'ModelHubPage.jsx'), 'utf8')
+  assert.match(mhSrc, /navigate\(`\/deploy\?model=\$\{encodeURIComponent\(modelId\)\}`\)/)
+  assert.doesNotMatch(mhSrc, /coming in Phase 3F/)
+})
+
+test('LivePricing and GpuCloudPage distinguish live vs reference pricing and AdminPage renders ok status', () => {
+  const pricingSrc = fs.readFileSync(path.join(PAGES_DIR, 'LivePricing.jsx'), 'utf8')
+  assert.match(pricingSrc, /is_live === false/)
+  assert.match(pricingSrc, /reference_only/)
+  assert.match(pricingSrc, /Unconfigured \(Ref\)/)
+
+  const gpuSrc = fs.readFileSync(path.join(PAGES_DIR, 'GpuCloudPage.jsx'), 'utf8')
+  assert.match(gpuSrc, /Reference GPU Catalog Rates/)
+  assert.match(gpuSrc, /l\.is_live === false \? 'Reference' : 'Live'/)
+
+  const adminSrc = fs.readFileSync(path.join(PAGES_DIR, 'AdminPage.jsx'), 'utf8')
+  assert.match(adminSrc, /st === 'ok' \|\| st === 'healthy'/)
+})
