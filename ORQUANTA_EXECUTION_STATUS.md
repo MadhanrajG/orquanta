@@ -6,7 +6,7 @@
 
 ## 1. Current branch and commit
 - Branch: `uiux/premium-redesign` (pushed to `origin`).
-- Latest commit: `ebd4f9a` (migration test alignment). This session: `885e466` deployment org persistence, `a1940e7` job idempotency tenant scoping, `c3e9641` GPU termination on delete, `d94091f` frontend serving test, `5097b48` per-tenant budget gate.
+- Latest commit: `3d75f7b` (budget incurred-cost). This session (round 2): `4791c6e` toast UX + AgentMonitor errors, `a402701` benchmark router fix, `34c214c` deploy readiness orchestration, `3a1d2b5` job cross-tenant tests, `3d75f7b` budget incurred-cost. Round 1: `885e466`, `a1940e7`, `c3e9641`, `d94091f`, `5097b48`, `ebd4f9a`, `0f0a0c2`.
 - Open PR: #3 → `main` (https://github.com/MadhanrajG/orquanta/pull/3). NOT merged.
 
 ## 2. Implemented features (code exists)
@@ -18,6 +18,9 @@
 - SOC2 control evidence (12 controls) + admin endpoint — IMPLEMENTED.
 - Observability: OTLP traces/metrics, GPU telemetry, Sentry — IMPLEMENTED.
 - PWA, i18n (en/es), GDPR consent + data-subject rights, support tickets — IMPLEMENTED.
+- Deployment readiness orchestration (health-poll → ready/failed, instance_id persist) — IMPLEMENTED (gated).
+- Per-tenant budget gate (incurred + committed) + benchmark router (readiness/tenant-scoped) — IMPLEMENTED.
+- Toast notification system (replaces blocking alert()) — IMPLEMENTED.
 
 ## 3. Verified end-to-end workflows
 - Login/registration E2E (Playwright): form renders → register → redirect `/app/dashboard` → token stored → 0 console errors — LOCALLY VERIFIED.
@@ -34,25 +37,27 @@
 - HIGH (security): deployment records lacked `organization_id` in schema/store — added column + alembic 012 + scoped `deployment_store.get/load_all`; in-process list/get/delete filtered by org — LOCALLY VERIFIED.
 - HIGH (security): job idempotency was global — now per-tenant composite unique `ix_jobs_org_idem(organization_id, idempotency_key)` (alembic 013); `create_job` idempotency SELECT scoped by org — LOCALLY VERIFIED (no cross-org job return; same key allowed across orgs).
 - HIGH: deployment DELETE did not terminate the backing GPU (orphan billing). Real deployments now call `cancel_durable_job` → `_safe_terminate`; status `stopped` only on success (termination=requested), else `stopping` (termination=pending) for reconciler retry — never claims confirmed termination falsely. LOCALLY VERIFIED.
-- MEDIUM: no per-tenant budget enforcement before provisioning. Added `v4/inference/budget.py`: projects 24h committed burn (active real deployments + candidate) vs `ORQUANTA_ORG_DAILY_BUDGET_USD` (fallback `SAFETY_MAX_DAILY_SPEND_USD`; `0`/empty disables); rejects with HTTP 402 `budget_exceeded` before any provider resource is created — LOCALLY VERIFIED.
+- MEDIUM: no per-tenant budget enforcement before provisioning. Added `v4/inference/budget.py`: rejects with HTTP 402 `budget_exceeded` when **actual incurred spend today (job cost ledger) + 24h committed burn (active real deployments + candidate)** exceeds `ORQUANTA_ORG_DAILY_BUDGET_USD` (fallback `SAFETY_MAX_DAILY_SPEND_USD`; `0`/empty disables); 201 responses carry an incurred/committed/remaining summary — LOCALLY VERIFIED.
+- HIGH: benchmark router imported a non-existent `engine_interface._DEPLOYMENTS` and treated records as dicts, so readiness/tenant checks never ran and every run silently used synthetic data. Now reads `vllm_adapter._DEPLOYMENTS` (DeploymentRecord), uses `inference_endpoint`, 404s other-org deployments, 409s non-ready, marks `is_real` only when real+endpoint; unknown IDs fall back to clearly-labelled mock — LOCALLY VERIFIED.
+- HIGH: model-deploy readiness had no orchestration (records stuck `provisioning`, `instance_id` never persisted). Added `v4/inference/deployment_provisioner.py`: `advance_deployment()` persists `instance_id`, polls the health endpoint (injected I/O), transitions →`ready`/`failed` without fabricating failure when no probe exists; `run_provisioning_pass()` gated by `DEPLOY_PROVISION_ENABLED` (default off ⇒ no outbound/DB effects in dev/CI). Wired into startup reconcile — LOCALLY VERIFIED (mock); live readiness BLOCKED on creds.
+- MEDIUM: frontend UX polish — new reusable toast system (`components/toast.jsx`) replaces blocking `alert()` in CommandPalette emergency-stop and TrustCentre (create/assess/approve); AgentMonitor now surfaces an "Agent API unreachable" banner instead of swallowing fetch errors; `/forgot-password` confirmed routed — LOCALLY VERIFIED.
 - (Prior) SPA fallback serving index.html for API paths — fixed earlier (`e01a5cc`), re-verified.
-- Test infra: real browser E2E journeys A–F now pass (consent/onboarding handled via returning-user state); real-asset SPA serving test added (`test_frontend_serving.py`) + `ORQUANTA_FRONTEND_DIST` override.
+- Test infra: real browser E2E journeys A–F pass; real-asset SPA serving test (`test_frontend_serving.py`) + `ORQUANTA_FRONTEND_DIST` override; job cross-tenant isolation tests (`test_job_tenant_isolation.py`).
 
 ## 5. Test results
 - Frontend: 36/36 (`npm test`); production build clean.
 - Backend FULL suite (local, SQLite): **901 passed, 35 skipped, 0 failed** (prior baseline).
-- Backend targeted this session: deployment_budget (5), deployment_lifecycle (3), deployment_tenant_isolation, deployment_store_tenant (5), job_idem_tenant (3), frontend_serving (4), migration_roundtrip, migration_verification (2) — all green (28 + 2).
-- Broad regression (`-k "inference or deployment or job or execution or budget or migration"`): 193 passed, 11 skipped (after migration-verification alignment).
+- Backend targeted (round 2): benchmark_router (4), deployment_provisioner (9), job_tenant_isolation (3), deployment_budget (6) — all green.
+- Broad regression (`-k "inference or deployment or job or execution or budget or migration or benchmark or provision or reconcil"`): **220 passed, 14 skipped, 0 failed**.
 - Security scan (`security_scan.py --strict`): bandit + pip-audit + npm audit all PASS.
 - CI: green on `2420075`; re-running on new commits.
 
 ## 6. Remaining implementation gaps (internal, NOT DONE)
-- Model-deploy readiness is STUB: real deployments never start vLLM/SGLang and stay `provisioning`; `instance_id` not persisted (deployment_reconciler skips them). — NOT IMPLEMENTED (BLOCKED on provider creds for live verification).
-- Real GPU provisioning/termination end-to-end against a live provider — BLOCKED (no paid credentials); termination wiring implemented + mock-verified only.
-- Cross-tenant read scoping: `deployment_store` now org-scoped; `load_all_jobs`/`load_all` are startup-restore/reconciler system paths (not user-facing); `job_db` org-less id/lease fallbacks remain. — PARTIAL.
-- Per-tenant budget gate is a PROJECTION of committed burn, not a ledger of incurred cost; real spend accounting still needed. — PARTIAL.
-- Benchmark router reads wrong store/fields; live endpoints never benchmarked. — NOT IMPLEMENTED.
-- Frontend polish: `alert()`-only emergency stop / TrustCentre errors; AgentMonitor swallows fetch errors; `/forgot-password` link unrouted. — NOT IMPLEMENTED.
+- Real GPU provisioning/termination end-to-end against a live provider — BLOCKED (no paid credentials). Readiness orchestration + termination wiring implemented and mock-verified only; `DEPLOY_PROVISION_ENABLED` must be enabled AND a real health probe wired to take effect.
+- Live benchmark against a real endpoint — BLOCKED (no real endpoint/creds); router now correct and mock-verified.
+- Cross-tenant scoping: `deployment_store`/model-deploy API/`job_db` reads now org-scoped (fail-closed); `load_all_jobs`/`load_all` remain startup-restore/reconciler system paths (not user-facing). `get_job_raw` is an explicit initial-lookup helper (callers verify org). — MOSTLY DONE.
+- Budget gate sums incurred + committed (conservative, may over-count by ≤1 day overlap); exact real-time metering would need streaming cost events. — PARTIAL.
+- Frontend: remaining `alert()`/error handling in other minor pages; broader i18n coverage. — MINOR.
 
 ## 7. External blockers and required owner actions
 - `GROQ_API_KEY` / approved live inference credential — BLOCKED.
@@ -63,18 +68,17 @@
 - Physical Android/iOS device QA — BLOCKED.
 
 ## 8. Deployment readiness
-- Code: LOCALLY VERIFIED. CI: green on prior commits; re-running on `ebd4f9a`.
+- Code: LOCALLY VERIFIED. CI: green on prior commits; re-running on `3d75f7b`.
 - Staging: NOT DEPLOYED. Production: NOT READY (external blockers + internal gaps above).
 
 ## 9. Security and operational risks
-- Model-deploy readiness stub / live GPU provisioning unverified — HIGH until real provider E2E.
+- Live GPU provisioning/readiness unverified (orchestration present but gated) — HIGH until real provider E2E.
 - Orphan GPU billing on deployment delete — MITIGATED (termination requested on delete; pending state retried by reconciler) but not live-verified.
-- Per-tenant budget is projection-based, not incurred-cost ledger — MEDIUM.
+- Per-tenant budget now includes incurred + committed (conservative) — LOW/MEDIUM (may over-count, never under-counts).
 - Mock provider objects not self-labelled (latent) — LOW.
 - Secrets encrypted at rest (Fernet), never logged — OK.
 
 ## 10. Exact next action
-1. Confirm CI green on `ebd4f9a`; if red, read logs and fix.
-2. Implement model-deploy readiness (start vLLM/SGLang, poll /health, persist instance_id) — needs provider creds to verify live.
-3. Replace projection budget with real incurred-cost accounting (job cost ledger → org daily spend).
-4. Obtain credentials/infra authorization to move from LOCALLY VERIFIED → STAGING/LIVE VERIFIED; then merge PR #3 (merge NOT yet authorized).
+1. Confirm CI green on `3d75f7b`; if red, read logs and fix.
+2. Obtain paid provider credentials + infra authorization, then enable `DEPLOY_PROVISION_ENABLED` with a real health probe to verify live readiness/termination/benchmark E2E.
+3. Move from LOCALLY VERIFIED → STAGING/LIVE VERIFIED; then merge PR #3 (merge NOT yet authorized).
