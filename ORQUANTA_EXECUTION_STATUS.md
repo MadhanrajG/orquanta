@@ -6,7 +6,7 @@
 
 ## 1. Current branch and commit
 - Branch: `uiux/premium-redesign` (pushed to `origin`).
-- Latest commit: `3d75f7b` (budget incurred-cost). This session (round 2): `4791c6e` toast UX + AgentMonitor errors, `a402701` benchmark router fix, `34c214c` deploy readiness orchestration, `3a1d2b5` job cross-tenant tests, `3d75f7b` budget incurred-cost. Round 1: `885e466`, `a1940e7`, `c3e9641`, `d94091f`, `5097b48`, `ebd4f9a`, `0f0a0c2`.
+- Latest commit: `c327330` (pipeline get_stats None-guard — CI fix). Prior: `3d75f7b` (budget incurred-cost). This session (round 2): `4791c6e` toast UX + AgentMonitor errors, `a402701` benchmark router fix, `34c214c` deploy readiness orchestration, `3a1d2b5` job cross-tenant tests, `3d75f7b` budget incurred-cost. Round 1: `885e466`, `a1940e7`, `c3e9641`, `d94091f`, `5097b48`, `ebd4f9a`, `0f0a0c2`.
 - Open PR: #3 → `main` (https://github.com/MadhanrajG/orquanta/pull/3). NOT merged.
 
 ## 2. Implemented features (code exists)
@@ -42,6 +42,7 @@
 - HIGH: model-deploy readiness had no orchestration (records stuck `provisioning`, `instance_id` never persisted). Added `v4/inference/deployment_provisioner.py`: `advance_deployment()` persists `instance_id`, polls the health endpoint (injected I/O), transitions →`ready`/`failed` without fabricating failure when no probe exists; `run_provisioning_pass()` gated by `DEPLOY_PROVISION_ENABLED` (default off ⇒ no outbound/DB effects in dev/CI). Wired into startup reconcile — LOCALLY VERIFIED (mock); live readiness BLOCKED on creds.
 - MEDIUM: frontend UX polish — new reusable toast system (`components/toast.jsx`) replaces blocking `alert()` in CommandPalette emergency-stop and TrustCentre (create/assess/approve); AgentMonitor now surfaces an "Agent API unreachable" banner instead of swallowing fetch errors; `/forgot-password` confirmed routed — LOCALLY VERIFIED.
 - (Prior) SPA fallback serving index.html for API paths — fixed earlier (`e01a5cc`), re-verified.
+- CI FIX: `ExecutionPipeline.get_stats()` raised `TypeError` on queued jobs (`duration_seconds=None`) — exposed only by CI's reverse-file-order full run. Guarded `duration_seconds`/`gpu_count`/`cost_usd` with `or 0` — LOCALLY VERIFIED (40 passed).
 - Test infra: real browser E2E journeys A–F pass; real-asset SPA serving test (`test_frontend_serving.py`) + `ORQUANTA_FRONTEND_DIST` override; job cross-tenant isolation tests (`test_job_tenant_isolation.py`).
 
 ## 5. Test results
