@@ -976,6 +976,27 @@ def create_model_deployment(
     deployment_id = str(uuid.uuid4())
     hourly_rate = 2.50 * gpu_count  # Estimated fallback; real pricing from provider
 
+    # Per-tenant budget gate — evaluated BEFORE any provider resource is created.
+    from ...inference.budget import BudgetExceeded, enforce_org_budget
+
+    org_deployments = [
+        d for d in _DEPLOYMENTS.values()
+        if (getattr(d, "organization_id", "") or "") == org_id
+    ]
+    try:
+        budget = enforce_org_budget(org_id, org_deployments, extra_hourly_usd=hourly_rate)
+    except BudgetExceeded as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "budget_exceeded",
+                "message": "Projected daily spend exceeds the organization budget cap.",
+                "projected_daily_cost_usd": round(exc.projected_usd, 4),
+                "daily_cap_usd": round(exc.cap_usd, 4),
+                "basis": "projected_committed_burn",
+            },
+        )
+
     spec = build_deployment_spec(
         deployment_id=deployment_id,
         model_id=model_id,
@@ -1048,6 +1069,8 @@ def create_model_deployment(
         "warnings": compat.warnings,
     }
     response["estimated_hourly_cost_usd"] = hourly_rate
+    if budget is not None:
+        response["budget"] = budget
 
     if not is_real:
         response["mock_note"] = spec.get("note", "")
