@@ -67,20 +67,55 @@ def scan_npm() -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="OrQuanta aggregated security scan")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument(
+        "--strict",
+        action="store_true",
+        help="Treat SKIPPED scanners as failures (prevents silent pass when a tool is missing).",
+    )
+    ap.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="TOOL",
+        help="Require a specific scanner to run (bandit|pip-audit|npm). Repeatable.",
+    )
     args = ap.parse_args()
 
     results = [scan_bandit(), scan_pip_audit(), scan_npm()]
+    by_tool = {r["tool"]: r for r in results}
+
     failed = [r for r in results if r["status"] == "fail"]
 
+    # Missing-tool handling: --require names tools that must not be skipped, and
+    # --strict promotes every skip to a failure. This closes the "silent pass"
+    # gap where an uninstalled scanner would otherwise report the run as green.
+    missing_required = [
+        t for t in args.require
+        if by_tool.get(t, {}).get("status") != "pass"
+    ]
+    strict_skips = [r for r in results if r["status"] == "skipped"] if args.strict else []
+
+    ok = not failed and not missing_required and not strict_skips
+
     if args.json:
-        print(json.dumps({"ok": not failed, "results": results}, indent=2))
+        print(json.dumps({
+            "ok": ok,
+            "strict": args.strict,
+            "required": args.require,
+            "missing_required": missing_required,
+            "results": results,
+        }, indent=2))
     else:
         for r in results:
             mark = {"pass": "PASS", "fail": "FAIL", "skipped": "SKIP"}[r["status"]]
             extra = r.get("reason", f"exit={r.get('exit')}")
             print(f"[{mark}] {r['tool']}: {extra}")
-        print("RESULT:", "FAIL" if failed else "PASS")
-    return 1 if failed else 0
+        if missing_required:
+            print("MISSING REQUIRED:", ", ".join(missing_required))
+        if strict_skips and not missing_required:
+            print("STRICT: skipped scanners treated as failures:", ", ".join(r["tool"] for r in strict_skips))
+        print("RESULT:", "FAIL" if not ok else "PASS")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
