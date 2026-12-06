@@ -984,7 +984,14 @@ def create_model_deployment(
         if (getattr(d, "organization_id", "") or "") == org_id
     ]
     try:
-        budget = enforce_org_budget(org_id, org_deployments, extra_hourly_usd=hourly_rate)
+        from ...execution.job_db import daily_incurred_spend_usd
+        incurred = daily_incurred_spend_usd(org_id)
+    except Exception:
+        incurred = 0.0
+    try:
+        budget = enforce_org_budget(
+            org_id, org_deployments, extra_hourly_usd=hourly_rate, incurred_usd=incurred
+        )
     except BudgetExceeded as exc:
         raise HTTPException(
             status_code=402,
@@ -993,7 +1000,7 @@ def create_model_deployment(
                 "message": "Projected daily spend exceeds the organization budget cap.",
                 "projected_daily_cost_usd": round(exc.projected_usd, 4),
                 "daily_cap_usd": round(exc.cap_usd, 4),
-                "basis": "projected_committed_burn",
+                "basis": "incurred_plus_projected_committed_burn",
             },
         )
 

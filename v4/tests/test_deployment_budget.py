@@ -51,7 +51,7 @@ def test_deploy_allowed_within_cap_returns_budget(client, monkeypatch):
     assert r.status_code == 201
     body = r.json()
     assert body["budget"]["daily_cap_usd"] == 100000.0
-    assert body["budget"]["basis"] == "projected_committed_burn"
+    assert body["budget"]["basis"] == "incurred_plus_projected_committed_burn"
     assert body["budget"]["remaining_usd"] >= 0
 
 
@@ -92,3 +92,21 @@ def test_existing_active_deployments_count_toward_projection(client, monkeypatch
     r = client.post("/api/v1/deployments", json=_deploy_body(), headers=h)
     assert r.status_code == 402
     assert r.json()["detail"]["projected_daily_cost_usd"] == 120.0
+
+
+def test_incurred_cost_counts_toward_cap(monkeypatch):
+    """Actual incurred spend today + candidate burn must respect the cap."""
+    from v4.inference.budget import BudgetExceeded, enforce_org_budget
+
+    monkeypatch.setenv("ORQUANTA_ORG_DAILY_BUDGET_USD", "100.00")
+    # No active deployments; candidate burns 2.50/hr => 60/day committed.
+    # Already incurred 50 today => 50 + 60 = 110 > 100 => blocked.
+    with pytest.raises(BudgetExceeded) as ei:
+        enforce_org_budget("orgA", [], extra_hourly_usd=2.50, incurred_usd=50.0)
+    assert ei.value.projected_usd == 110.0
+
+    # Within cap: incurred 10 + 60 = 70 <= 100 => allowed, summary splits it.
+    summary = enforce_org_budget("orgA", [], extra_hourly_usd=2.50, incurred_usd=10.0)
+    assert summary["incurred_today_usd"] == 10.0
+    assert summary["committed_24h_usd"] == 60.0
+    assert summary["projected_daily_cost_usd"] == 70.0

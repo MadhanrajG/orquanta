@@ -74,6 +74,46 @@ def validate_transition(current: str, next_status: str) -> bool:
 # Core operations
 # ---------------------------------------------------------------------------
 
+
+def daily_incurred_spend_usd(organization_id: str | None) -> float:
+    """Sum of ``cost_incurred_usd`` for an org's jobs created today (UTC).
+
+    This is ACTUAL incurred cost from the job ledger (real spend already
+    recorded), distinct from the budget gate's forward projection. Returns 0.0
+    on any error or when no org is supplied — never raises.
+    """
+    if not organization_id:
+        return 0.0
+    today = datetime.now(timezone.utc).date().isoformat()
+    conn = None
+    try:
+        conn = _get_conn()
+        cur = conn.cursor()
+        if USE_PG:
+            cur.execute(
+                "SELECT COALESCE(SUM(cost_incurred_usd), 0) FROM jobs "
+                "WHERE organization_id = %s AND created_at::date = %s",
+                (organization_id, today),
+            )
+        else:
+            cur.execute(
+                "SELECT COALESCE(SUM(cost_incurred_usd), 0) FROM jobs "
+                "WHERE organization_id = ? AND substr(created_at, 1, 10) = ?",
+                (organization_id, today),
+            )
+        row = cur.fetchone()
+        cur.close()
+        return float(row[0] or 0.0)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[JobDB] daily_incurred_spend_usd failed: %s", exc)
+        return 0.0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
 def get_job(job_id: str, organization_id: str | None = None) -> dict | None:
     """Fetch a job row by ID. Organization scope is mandatory for tenant isolation."""
     # ── Fail-closed: organization scope mandatory ─────────────────────────

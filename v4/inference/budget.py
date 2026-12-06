@@ -72,16 +72,26 @@ def _active_hourly_burn(deployments: Iterable[Any]) -> float:
 
 
 def projected_daily_cost_usd(
-    deployments: Iterable[Any], extra_hourly_usd: float = 0.0
+    deployments: Iterable[Any],
+    extra_hourly_usd: float = 0.0,
+    incurred_usd: float = 0.0,
 ) -> float:
-    """Projected 24h committed burn (active real deployments + candidate)."""
-    return (_active_hourly_burn(deployments) + float(extra_hourly_usd or 0.0)) * 24.0
+    """Total projected daily cost = incurred today + 24h committed burn.
+
+    ``incurred_usd`` is ACTUAL spend already recorded today (job ledger);
+    the committed term is the forward 24h burn of active real deployments plus
+    the candidate. The two are summed conservatively (may over-count by up to
+    one day of overlap) so the gate never under-estimates exposure.
+    """
+    committed = _active_hourly_burn(deployments) + float(extra_hourly_usd or 0.0)
+    return float(incurred_usd or 0.0) + committed * 24.0
 
 
 def enforce_org_budget(
     org_id: str,
     deployments: Iterable[Any],
     extra_hourly_usd: float,
+    incurred_usd: float = 0.0,
 ) -> Optional[Dict[str, Any]]:
     """Raise BudgetExceeded if the projection exceeds the cap.
 
@@ -91,12 +101,16 @@ def enforce_org_budget(
     cap = daily_cap_usd()
     if cap is None:
         return None
-    projected = projected_daily_cost_usd(deployments, extra_hourly_usd)
+    incurred = float(incurred_usd or 0.0)
+    committed = _active_hourly_burn(deployments) + float(extra_hourly_usd or 0.0)
+    projected = incurred + committed * 24.0
     if projected > cap:
         raise BudgetExceeded(org_id=org_id, projected_usd=projected, cap_usd=cap)
     return {
         "daily_cap_usd": round(cap, 4),
         "projected_daily_cost_usd": round(projected, 4),
+        "incurred_today_usd": round(incurred, 4),
+        "committed_24h_usd": round(committed * 24.0, 4),
         "remaining_usd": round(cap - projected, 4),
-        "basis": "projected_committed_burn",
+        "basis": "incurred_plus_projected_committed_burn",
     }
