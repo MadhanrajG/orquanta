@@ -27,5 +27,14 @@
   "notifications.enabled": "Device notifications enabled",
   "pwa.offline": "You are offline. Showing the last loaded screen. Actions require a connection and will not be sent until you reconnect.",
   "pwa.updateAvailable": "A new version of OrQuanta is available.",
-  "pwa.reload": "Reload"
+  "pwa.reload": "Reload",
+  "consent.title": "Your privacy choices",
+  "consent.body": "We use essential cookies to run OrQuanta. Optional analytics and marketing cookies are off unless you enable them. You can change this anytime.",
+  "consent.necessary": "Essential",
+  "consent.analytics": "Analytics",
+  "consent.marketing": "Marketing",
+  "consent.acceptAll": "Accept all",
+  "consent.reject": "Reject optional",
+  "consent.save": "Save choices",
+  "consent.close": "Close"
 }

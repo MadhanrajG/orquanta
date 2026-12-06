@@ -12,6 +12,7 @@ import { CommandPalette, ShortcutsModal, useCommandPalette } from './components/
 import OnboardingWizard from './components/OnboardingWizard.jsx'
 import { DarkSidebar, Topbar } from './components/AppShell.jsx'
 import PwaLayer from './components/PwaLayer.jsx'
+import ConsentBanner from './components/ConsentBanner.jsx'
 import PlatformHome from './pages/PlatformHome.jsx'
 import Workspace from './pages/Workspace.jsx'
 import './theme.css'
@@ -556,6 +557,7 @@ export default function App() {
                         <Route path="*" element={<ProtectedRoutes />} />
                     </Routes>
                     <PwaLayer />
+                    <ConsentBanner />
                 </BrowserRouter>
             </AuthProvider>
         </ErrorBoundary>
