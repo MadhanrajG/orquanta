@@ -276,6 +276,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .oq-fade-up, .oq-skeleton, .oq-dot-live { animation: none !important; }
+  .oq-app *, .oq-app *::before, .oq-app *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ---- Responsive ---------------------------------------------------------- */
