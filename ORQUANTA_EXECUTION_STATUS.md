@@ -21,6 +21,7 @@
 
 ## 3. Verified end-to-end workflows
 - Login/registration E2E (Playwright): form renders → register → redirect `/app/dashboard` → token stored → 0 console errors — LOCALLY VERIFIED.
+- Full browser journeys A–F (Playwright + live uvicorn + built SPA): register→login→API key create/revoke, GPU cloud + local job, Model Hub playground inference, Goals→Agent Monitor, RAG upload/search/delete, Cost/Billing/Free Tier — LOCALLY VERIFIED (1 passed).
 - Frontend served by FastAPI from repo root AND foreign cwd; `/`, `/app/`, `/app/*` → 200 HTML; `/app/assets/*` → 200 JS; `/api/*` unknown → 404 (not index.html) — LOCALLY VERIFIED.
 - Provider `resolve_credentials` for gemini/openrouter/cloudflare/ollama — LOCALLY VERIFIED (no TypeError).
 
@@ -33,9 +34,10 @@
 
 ## 5. Test results
 - Frontend: 36/36 (`npm test`); production build clean.
+- Backend FULL suite (local, SQLite): **901 passed, 35 skipped, 0 failed** (13m12s), incl. real browser journeys A–F.
 - Backend inference: 56/56 (batch_2, phase_1_7, real_inference_1_8).
 - Backend targeted: soc2, soc2_endpoint, spa_fallback, security_scan, support, oidc, inference_smoke, migration_roundtrip, gpu_telemetry — green.
-- Full backend suite: see CI (Local Regression SQLite / Test Suite) on commit `f7b4ece`.
+- CI: re-running on `459a26c` (prior commits green).
 
 ## 6. Remaining implementation gaps (internal, NOT DONE)
 - Model-deploy readiness is STUB: real deployments never start vLLM/SGLang and stay `provisioning`; `instance_id` not persisted (deployment_reconciler skips them). — NOT IMPLEMENTED.
