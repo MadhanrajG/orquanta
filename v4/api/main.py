@@ -1749,8 +1749,13 @@ async def readiness_check():
 
 # Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ # Serve built React frontend ─────────────────────────────────────────────────
 
-# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix
-_DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
+# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix.
+# This is module-location based, so it is independent of the process working
+# directory (repo root, foreign cwd, or the container's /app). An explicit
+# override (ORQUANTA_FRONTEND_DIST) supports non-standard build locations.
+_DIST_DIR = os.getenv("ORQUANTA_FRONTEND_DIST") or os.path.join(
+    os.path.dirname(__file__), "..", "frontend", "dist"
+)
 _DIST_DIR = os.path.abspath(_DIST_DIR)
 
 if os.path.isdir(_DIST_DIR):
