@@ -322,6 +322,7 @@ async def _get_listings() -> list[dict]:
 
 # --- Routes -------------------------------------------------------------------
 
+@router.get("")
 @router.get("/")
 async def get_pricing(
     gpu_type:  str | None = Query(None, description="Filter by GPU model keyword, e.g. 'a100', 'h100', '4090'"),

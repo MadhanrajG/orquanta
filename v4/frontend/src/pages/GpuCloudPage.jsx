@@ -28,7 +28,7 @@ export default function GpuCloudPage() {
     try {
       const [hRes, pRes, jRes, dRes, rRes, cRes] = await Promise.all([
         fetch(`${API}/providers/health`, { signal: AbortSignal.timeout(10000) }),
-        fetch(`${API}/api/v1/pricing?limit=12`, { signal: AbortSignal.timeout(10000) }),
+        fetch(`${API}/api/v1/pricing/?limit=12`, { signal: AbortSignal.timeout(10000) }),
         fetch(`${API}/api/v1/jobs?limit=20`, { headers: { ...authHeader(token) }, signal: AbortSignal.timeout(10000) }),
         fetch(`${API}/api/v1/deployments`, { headers: { ...authHeader(token) }, signal: AbortSignal.timeout(10000) }),
         fetch(`${API}/health/readiness`, { signal: AbortSignal.timeout(10000) }),
