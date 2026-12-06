@@ -1044,8 +1044,10 @@ echo "[OrQuanta] Job completed at $(date -u)"
             "by_status": {s: sum(1 for j in jobs if j.status == s)
                           for s in [JobStatus.QUEUED, JobStatus.RUNNING,
                                     JobStatus.COMPLETED, JobStatus.FAILED]},
-            "total_cost_usd": round(sum(j.cost_usd for j in jobs), 4),
-            "total_gpu_hours": round(sum(j.duration_seconds / 3600 * j.gpu_count for j in jobs), 3),
+            "total_cost_usd": round(sum((j.cost_usd or 0) for j in jobs), 4),
+            "total_gpu_hours": round(
+                sum((j.duration_seconds or 0) / 3600 * (j.gpu_count or 0) for j in jobs), 3
+            ),
         }
 
     # --------------------------------------------------------------------------
