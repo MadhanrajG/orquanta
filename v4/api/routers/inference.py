@@ -1132,7 +1132,53 @@ async def api_delete_deployment(
     if d.status in ("stopped", "failed"):
         return {"message": "Deployment already stopped.", "deployment_id": deployment_id}
 
-    # Mark as stopping; real teardown handled by Phase 2 Celery cancel_job
+    # Real deployments must terminate the backing GPU via the durable job
+    # (which calls _safe_terminate on the provider instance). We never claim a
+    # confirmed termination unless the cancel flow succeeded; otherwise we
+    # report "pending" and leave the record in a non-terminal "stopping" state
+    # so the reconciler can retry. Mock deployments have no provider resource.
+    if getattr(d, "is_real", False) and getattr(d, "deploy_job_id", None):
+        try:
+            from ...execution.durable_pipeline import cancel_durable_job
+
+            res = cancel_durable_job(
+                d.deploy_job_id,
+                user_id=current_user.get("sub"),
+                organization_id=org_id,
+            )
+        except Exception as exc:
+            logger.error("[deploy] cancel_durable_job raised for %s: %s", deployment_id, exc)
+            res = {"error": f"cancel_exception: {exc}"}
+
+        if res.get("error"):
+            d.status = "stopping"
+            try:
+                deployment_store.set_status(
+                    deployment_id, "stopping", failure_reason=f"cancel:{res.get('error')}"
+                )
+            except Exception as exc:
+                logger.warning("[deploy] persist stopping failed: %s", exc)
+            return {
+                "message": "GPU termination requested but not confirmed; will retry.",
+                "termination": "pending",
+                "detail": res,
+                "deployment_id": deployment_id,
+            }
+
+        d.status = "stopped"
+        try:
+            deployment_store.set_status(deployment_id, "stopped", failure_reason="stopped by user")
+        except Exception as exc:
+            logger.warning("[deploy] persist stop failed: %s", exc)
+        logger.info("[deploy] Deployment %s stopped (GPU termination requested) by user=%s",
+                    deployment_id, current_user.get("sub"))
+        return {
+            "message": "Deployment stopped; GPU termination requested.",
+            "termination": "requested",
+            "deployment_id": deployment_id,
+        }
+
+    # Mock / no real provider job — nothing to terminate on the provider side.
     d.status = "stopped"
     try:
         deployment_store.set_status(deployment_id, "stopped", failure_reason="stopped by user")
@@ -1140,4 +1186,4 @@ async def api_delete_deployment(
         logger.warning("[deploy] persist stop failed: %s", exc)
     logger.info("[deploy] Deployment %s stopped by user=%s", deployment_id, current_user.get("sub"))
 
-    return {"message": "Deployment stopped. GPU resources will be cleaned up.", "deployment_id": deployment_id}
+    return {"message": "Deployment stopped.", "termination": "not_applicable", "deployment_id": deployment_id}
