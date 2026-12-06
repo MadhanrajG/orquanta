@@ -10,6 +10,7 @@
 - Open PR: #3 → `main` (https://github.com/MadhanrajG/orquanta/pull/3). NOT merged.
 
 ## 2. Implemented features (code exists)
+- **Light-first enterprise UI (NVIDIA-inspired, lavender identity): global `--oq-*` token flip to light palette; authenticated shell light-first (`isDark=false`); command palette/shortcuts/Kbd + shell converted to light; dark reserved for code/featured accents — IMPLEMENTED + LOCALLY VERIFIED (17/17 routes light, mobile 0 overflow, E2E 10/10, unit 36/36). See ORQUANTA_LIGHT_THEME_REDESIGN_REPORT.md.**
 - Auth: register/login/JWT (HS256, iss/aud/jti), PBKDF2 hashing, fail-closed revocation — IMPLEMENTED.
 - Frontend `/login` route + protected-route redirect + authed redirect — IMPLEMENTED (was missing).
 - Provider adapters (groq/bedrock/mock/ergo + gemini/openrouter/cloudflare/ollama) — IMPLEMENTED.

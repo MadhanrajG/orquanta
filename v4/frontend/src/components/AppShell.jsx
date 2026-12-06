@@ -72,7 +72,7 @@ export function DarkSidebar({ mobileOpen, onNavigate }) {
     <aside className={`oq-sidebar ${mobileOpen ? 'oq-open' : ''}`}>
       <div className="oq-sidebar-brand">
         <div className="oq-logo">
-          <Cpu size={16} color="#0A0B0F" />
+          <Cpu size={16} color="#FFFFFF" />
         </div>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 700, fontSize: 14, letterSpacing: '-0.02em' }}>OrQuanta</div>

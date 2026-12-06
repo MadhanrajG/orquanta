@@ -450,9 +450,9 @@ function AppLayout() {
     const location = useLocation()
     const { paletteOpen, setPaletteOpen, shortcutsOpen, setShortcutsOpen } = useCommandPalette(navigate)
 
-    // Dark full-bleed routes (new OrQuanta pages) vs legacy light-surface pages
-    const DARK_ROUTES = ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/platform', '/studio', '/playground', '/code', '/inference', '/gpu', '/api-keys', '/audit', '/costs', '/admin', '/trust', '/observe', '/deploy']
-    const isDark = DARK_ROUTES.includes(location.pathname)
+    // Light-first default for all authenticated routes. Dark mode is an optional
+    // future user preference; code/terminal panels keep their own dark styling.
+    const isDark = false
 
     // Per-route document.title
     useEffect(() => {

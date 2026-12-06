@@ -65,10 +65,10 @@ const SHORTCUT_HELP = [
 
 function Kbd({ children }) {
  return (
- <kbd className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono"
-  style={{ background:'rgba(255,255,255,0.06)', border:'1px solid rgba(255,255,255,0.1)', color:'#CBD5E1' }}>
- {children}
- </kbd>
+  <kbd className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono"
+  style={{ background:'var(--oq-surface-2)', border:'1px solid var(--oq-border)', color:'var(--oq-text-2)' }}>
+  {children}
+  </kbd>
  )
 }
 
@@ -77,27 +77,27 @@ function ShortcutsModal({ onClose }) {
  return (
   <motion.div className="fixed inset-0 z-[100] flex items-center justify-center p-4" onClick={onClose}
   initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
-  <div className="absolute inset-0" style={{ background:'rgba(0,0,0,0.75)', backdropFilter:'blur(8px)' }} />
+  <div className="absolute inset-0" style={{ background:'rgba(23,25,35,0.35)', backdropFilter:'blur(8px)' }} />
   <motion.div className="relative w-full max-w-xl rounded-2xl overflow-hidden"
   initial={{ opacity: 0, scale: 0.95, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 10 }}
   transition={{ duration: 0.25, ease: [0.25, 0.46, 0.45, 0.94] }}
-  style={{ background:'#0B0E18', border:'1px solid rgba(255,255,255,0.06)', boxShadow:'0 8px 40px rgba(0,0,0,0.5), 0 32px 64px rgba(0,0,0,0.3)' }}
+  style={{ background:'var(--oq-surface)', border:'1px solid var(--oq-border)', boxShadow:'var(--oq-shadow-lg)' }}
   onClick={e => e.stopPropagation()}>
-  <div className="px-6 py-4 border-b flex items-center justify-between" style={{ borderColor:'rgba(255,255,255,0.06)' }}>
+  <div className="px-6 py-4 border-b flex items-center justify-between" style={{ borderColor:'var(--oq-border)' }}>
   <div className="flex items-center gap-2">
   <span className="text-lg"></span>
-  <h3 className="font-semibold text-slate-100">Keyboard Shortcuts</h3>
+  <h3 className="font-semibold" style={{ color:'var(--oq-text)' }}>Keyboard Shortcuts</h3>
   </div>
-  <button onClick={onClose} className="text-xs text-slate-500 hover:text-slate-100"><Kbd>Esc</Kbd></button>
+  <button onClick={onClose} className="text-xs"><Kbd>Esc</Kbd></button>
   </div>
   <div className="p-6 grid grid-cols-2 gap-6 max-h-96 overflow-y-auto">
   {SHORTCUT_HELP.map(group => (
   <div key={group.group}>
-  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">{group.group}</div>
+  <div className="text-xs font-semibold uppercase tracking-wider mb-3" style={{ color:'var(--oq-text-3)' }}>{group.group}</div>
   <div className="space-y-2">
   {group.items.map((item, i) => (
   <div key={i} className="flex items-center justify-between gap-4">
-  <span className="text-xs text-slate-400 flex-1" style={item.danger ? { color:'#F87171' } : {}}>{item.desc}</span>
+  <span className="text-xs flex-1" style={{ color: item.danger ? 'var(--oq-danger)' : 'var(--oq-text-2)' }}>{item.desc}</span>
   <div className="flex gap-1 shrink-0">
   {item.keys.map((k, j) => <Kbd key={j}>{k}</Kbd>)}
   </div>
@@ -170,41 +170,42 @@ function CommandPalette({ onClose, onNavigate }) {
  return (
   <motion.div className="fixed inset-0 z-[100] flex items-start justify-center pt-24 px-4" onClick={onClose}
   initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
-  <div className="absolute inset-0" style={{ background:'rgba(0,0,0,0.75)', backdropFilter:'blur(8px)' }} />
+  <div className="absolute inset-0" style={{ background:'rgba(23,25,35,0.35)', backdropFilter:'blur(8px)' }} />
   <motion.div className="relative w-full max-w-lg rounded-2xl overflow-hidden"
   initial={{ opacity: 0, y: -20, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -20, scale: 0.96 }}
   transition={{ duration: 0.25, ease: [0.25, 0.46, 0.45, 0.94] }}
-  style={{ background:'#0B0E18', border:'1px solid rgba(255,255,255,0.06)', boxShadow:'0 8px 40px rgba(0,0,0,0.5), 0 32px 64px rgba(0,0,0,0.3)' }}
+  style={{ background:'var(--oq-surface)', border:'1px solid var(--oq-border)', boxShadow:'var(--oq-shadow-lg)' }}
   onClick={e => e.stopPropagation()}>
   {/* Input */}
-  <div className="flex items-center gap-3 px-4 py-3.5 border-b" style={{ borderColor:'rgba(255,255,255,0.06)' }}>
-  <span className="text-slate-500"></span>
+  <div className="flex items-center gap-3 px-4 py-3.5 border-b" style={{ borderColor:'var(--oq-border)' }}>
+  <span style={{ color:'var(--oq-text-3)' }}></span>
   <input ref={inputRef} id="palette-input"
   value={query} onChange={e => setQuery(e.target.value)} onKeyDown={handleKey}
   placeholder="Search commands, pages, actions..."
-  className="flex-1 bg-transparent text-slate-100 text-sm outline-none placeholder-slate-500"
+  className="flex-1 bg-transparent text-sm outline-none"
+  style={{ color:'var(--oq-text)' }}
   />
-  {query && <button onClick={() => setQuery('')} className="text-xs text-slate-400 hover:text-slate-100">Clear</button>}
+  {query && <button onClick={() => setQuery('')} className="text-xs" style={{ color:'var(--oq-text-2)' }}>Clear</button>}
   </div>
 
   {/* Results */}
   <motion.div className="max-h-80 overflow-y-auto py-2"
   initial="hidden" animate="visible" variants={{ visible: { transition: { staggerChildren: 0.03 } } }}>
   {filtered.length === 0 ? (
-  <div className="text-center py-8 text-slate-500 text-sm">No commands found</div>
+  <div className="text-center py-8 text-sm" style={{ color:'var(--oq-text-3)' }}>No commands found</div>
   ) : (
   filtered.map((cmd, i) => (
   <motion.button key={cmd.id} id={`palette-cmd-${cmd.id}`}
   variants={{ hidden: { opacity: 0, x: -8 }, visible: { opacity: 1, x: 0 } }}
   className="w-full flex items-center gap-3 px-4 py-2.5 text-left transition-all"
   style={{
-  background: i === selected ?'rgba(0,145,255,0.1)' :'transparent',
-  borderLeft: i === selected ?'2px solid #0091FF' :'2px solid transparent',
+  background: i === selected ?'var(--oq-accent-soft)' :'transparent',
+  borderLeft: i === selected ?'2px solid var(--oq-accent)' :'2px solid transparent',
   }}
   onClick={() => execute(cmd)}
   onMouseEnter={() => setSelected(i)}>
   <span className="text-base w-6 text-center">{cmd.icon}</span>
-  <span className="flex-1 text-sm" style={{ color: cmd.danger ?'#F87171' : i === selected ?'#E2E8F0' :'#94A3B8' }}>
+  <span className="flex-1 text-sm" style={{ color: cmd.danger ?'var(--oq-danger)' : i === selected ?'var(--oq-text)' :'var(--oq-text-2)' }}>
   {cmd.label}
   </span>
   <div className="flex gap-1 shrink-0">
@@ -214,7 +215,7 @@ function CommandPalette({ onClose, onNavigate }) {
   ))
   )}
   </motion.div>
-  <div className="px-4 py-2.5 border-t flex items-center gap-4 text-xs text-slate-500" style={{ borderColor:'rgba(255,255,255,0.06)' }}>
+  <div className="px-4 py-2.5 border-t flex items-center gap-4 text-xs" style={{ borderColor:'var(--oq-border)', color:'var(--oq-text-3)' }}>
   <span><Kbd>↑</Kbd> <Kbd>↓</Kbd> navigate</span>
   <span><Kbd>Enter</Kbd> run</span>
   <span><Kbd>Esc</Kbd> close</span>

@@ -12,36 +12,44 @@
    ============================================================================= */
 
 :root {
-  /* Core surfaces (dark) */
-  --oq-bg: #0A0B0F;            /* app canvas */
-  --oq-bg-elev: #0F1117;       /* raised panels */
-  --oq-surface: #14161D;       /* cards */
-  --oq-surface-2: #191C24;     /* nested / hover */
-  --oq-border: #23262F;        /* hairline borders */
-  --oq-border-strong: #2E323D;
+  /* Core surfaces (LIGHT — light-first default) */
+  --oq-bg: #F6F7F9;            /* app canvas (off-white) */
+  --oq-bg-secondary: #F5F6F8;  /* secondary canvas */
+  --oq-bg-tertiary: #F0F1F5;   /* tertiary canvas */
+  --oq-bg-elev: #FFFFFF;       /* raised panels (sidebar/topbar) */
+  --oq-surface: #FFFFFF;       /* cards */
+  --oq-surface-2: #F5F6F8;     /* nested / hover */
+  --oq-surface-hover: #F8F8FC; /* row/card hover */
+  --oq-border: #E5E7EB;        /* hairline borders */
+  --oq-border-strong: #D0D5DD;
 
-  /* Text */
-  --oq-text: #ECEEF3;          /* primary */
-  --oq-text-2: #A7ADBA;        /* secondary */
-  --oq-text-3: #6C7280;        /* muted */
-  --oq-text-inverse: #0A0B0F;
+  /* Text (dark, highly readable) */
+  --oq-text: #171923;          /* primary */
+  --oq-text-2: #475467;        /* secondary */
+  --oq-text-muted: #98A2B3;    /* muted (alias of text-3) */
+  --oq-text-3: #98A2B3;        /* muted */
+  --oq-text-inverse: #FFFFFF;
 
   /* Accent — restrained lavender */
+  --oq-primary: #8B7CF6;
+  --oq-primary-hover: #7665E8;
+  --oq-primary-soft: #F1EDFF;
+  --oq-primary-text: #5743B8;
   --oq-accent: #8B7CF6;
-  --oq-accent-hover: #9D90F8;
-  --oq-accent-pressed: #7A6BE8;
-  --oq-accent-soft: rgba(139, 124, 246, 0.12);
-  --oq-accent-ring: rgba(139, 124, 246, 0.40);
+  --oq-accent-hover: #7665E8;
+  --oq-accent-pressed: #6A58D8;
+  --oq-accent-soft: rgba(139, 124, 246, 0.10);
+  --oq-accent-ring: rgba(139, 124, 246, 0.45);
 
   /* Semantic */
-  --oq-success: #34D399;
-  --oq-success-soft: rgba(52, 211, 153, 0.12);
-  --oq-warning: #FBBF24;
-  --oq-warning-soft: rgba(251, 191, 36, 0.12);
-  --oq-danger: #F87171;
-  --oq-danger-soft: rgba(248, 113, 113, 0.12);
-  --oq-info: #60A5FA;
-  --oq-info-soft: rgba(96, 165, 250, 0.12);
+  --oq-success: #159B65;
+  --oq-success-soft: rgba(21, 155, 101, 0.10);
+  --oq-warning: #D99018;
+  --oq-warning-soft: rgba(217, 144, 24, 0.12);
+  --oq-danger: #D64545;
+  --oq-danger-soft: rgba(214, 69, 69, 0.10);
+  --oq-info: #3979D6;
+  --oq-info-soft: rgba(57, 121, 214, 0.10);
 
   /* Geometry */
   --oq-r-sm: 8px;
@@ -49,10 +57,10 @@
   --oq-r-lg: 16px;
   --oq-r-xl: 20px;
 
-  /* Elevation */
-  --oq-shadow-sm: 0 1px 2px rgba(0,0,0,0.40);
-  --oq-shadow: 0 8px 24px rgba(0,0,0,0.45);
-  --oq-shadow-lg: 0 20px 48px rgba(0,0,0,0.55);
+  /* Elevation (subtle) */
+  --oq-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --oq-shadow: 0 4px 16px rgba(16, 24, 40, 0.08);
+  --oq-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.12);
 
   /* Shell metrics */
   --oq-sidebar-w: 248px;
@@ -73,9 +81,9 @@
 .oq-app ::-webkit-scrollbar { width: 10px; height: 10px; }
 .oq-app ::-webkit-scrollbar-track { background: transparent; }
 .oq-app ::-webkit-scrollbar-thumb {
-  background: #2A2E38; border-radius: 6px; border: 2px solid var(--oq-bg);
+  background: #D0D5DD; border-radius: 6px; border: 2px solid var(--oq-bg);
 }
-.oq-app ::-webkit-scrollbar-thumb:hover { background: #353A46; }
+.oq-app ::-webkit-scrollbar-thumb:hover { background: #98A2B3; }
 
 .oq-app :focus-visible {
   outline: 2px solid var(--oq-accent-ring);
@@ -91,7 +99,7 @@
   z-index: 200;
   padding: 8px 14px;
   background: var(--oq-accent);
-  color: #0A0B0F;
+  color: #FFFFFF;
   font-weight: 600;
   font-size: 13px;
   border-radius: 8px;
@@ -139,13 +147,13 @@
 }
 .oq-btn:active { transform: translateY(1px); }
 .oq-btn:disabled { opacity: .5; cursor: not-allowed; }
-.oq-btn-primary { background: var(--oq-accent); color: #0A0B0F; }
+.oq-btn-primary { background: var(--oq-accent); color: #FFFFFF; }
 .oq-btn-primary:hover { background: var(--oq-accent-hover); }
 .oq-btn-secondary {
   background: var(--oq-surface-2); color: var(--oq-text);
   border-color: var(--oq-border-strong);
 }
-.oq-btn-secondary:hover { background: #20242D; border-color: #3A3F4B; }
+.oq-btn-secondary:hover { background: #F0F1F5; border-color: #D0D5DD; }
 .oq-btn-ghost { background: transparent; color: var(--oq-text-2); }
 .oq-btn-ghost:hover { background: var(--oq-surface-2); color: var(--oq-text); }
 .oq-btn-danger { background: var(--oq-danger-soft); color: var(--oq-danger); border-color: rgba(248,113,113,0.30); }
@@ -184,13 +192,13 @@
   font-size: 0.9rem; transition: border-color .15s ease, box-shadow .15s ease;
 }
 .oq-input::placeholder { color: var(--oq-text-3); }
-.oq-input:hover { border-color: #3A3F4B; }
+.oq-input:hover { border-color: #D0D5DD; }
 .oq-input:focus { outline: none; border-color: var(--oq-accent); box-shadow: 0 0 0 3px var(--oq-accent-soft); }
 .oq-label { display: block; font-size: 0.8125rem; font-weight: 500; color: var(--oq-text-2); margin-bottom: 7px; }
 
 /* ---- Skeleton / empty / error ------------------------------------------- */
 .oq-skeleton {
-  background: linear-gradient(90deg, var(--oq-surface-2) 25%, #20242D 37%, var(--oq-surface-2) 63%);
+  background: linear-gradient(90deg, var(--oq-surface-2) 25%, #EEF0F4 37%, var(--oq-surface-2) 63%);
   background-size: 400% 100%; border-radius: 8px; animation: oqShimmer 1.4s ease infinite;
 }
 .oq-empty { text-align: center; padding: 56px 24px; color: var(--oq-text-3); }
@@ -249,7 +257,7 @@
   height: var(--oq-topbar-h);
   display: flex; align-items: center; gap: 14px;
   padding: 0 24px;
-  background: rgba(10,11,15,0.72);
+  background: rgba(255,255,255,0.85);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--oq-border);
 }
@@ -259,7 +267,7 @@
 .oq-auth {
   min-height: 100vh; display: grid; place-items: center;
   background:
-    radial-gradient(1100px 520px at 50% -12%, rgba(139,124,246,0.10), transparent 62%),
+    radial-gradient(1100px 520px at 50% -12%, rgba(139,124,246,0.08), transparent 62%),
     var(--oq-bg);
   color: var(--oq-text); padding: 24px;
 }
@@ -336,7 +344,7 @@
 
 /* Scrim behind the mobile drawer */
 .oq-scrim {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+  position: fixed; inset: 0; background: rgba(23,25,35,0.35);
   z-index: 49; animation: oqFadeUp .2s ease both;
 }
 

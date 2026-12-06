@@ -99,13 +99,10 @@ test('LivePricing and GpuCloudPage distinguish live vs reference pricing and Adm
   assert.match(adminSrc, /st === 'ok' \|\| st === 'healthy'/)
 })
 
-test('Refactored screens use the shared design system (ui.jsx) and dark routes', () => {
+test('Refactored screens use the shared design system (ui.jsx) and light-first default', () => {
   const appSrc = fs.readFileSync(path.join(SRC_DIR, 'App.jsx'), 'utf8')
-  const darkRoutes = appSrc.match(/DARK_ROUTES\s*=\s*\[([^\]]+)\]/)
-  assert.ok(darkRoutes, 'DARK_ROUTES must be defined')
-  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/audit', '/costs', '/admin', '/trust', '/observe', '/deploy']) {
-    assert.ok(darkRoutes[1].includes(`'${route}'`), `DARK_ROUTES must include ${route}`)
-  }
+  // Light-first: authenticated shell defaults to light (dark mode is optional/future).
+  assert.match(appSrc, /const isDark = false/, 'App shell must default to light-first (isDark = false)')
   for (const page of ['Dashboard.jsx', 'JobManager.jsx', 'MarketplacePage.jsx', 'AgentMonitor.jsx', 'AuditLog.jsx', 'CostAnalytics.jsx']) {
     const src = fs.readFileSync(path.join(PAGES_DIR, page), 'utf8')
     assert.match(src, /from '\.\.\/components\/ui\.jsx'/, `${page} must import shared ui.jsx primitives`)
