@@ -197,7 +197,7 @@ function AuthProvider({ children }) {
 
 /* "" Login Page "" */
 function LoginPage() {
-    const { login } = useAuth()
+    const { login, isAuth } = useAuth()
     const navigate = useNavigate()
     const [mode, setMode] = useState('login')
     const [name, setName] = useState('')
@@ -206,6 +206,10 @@ function LoginPage() {
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
     const switchMode = (m) => { setMode(m); setError('') }
+
+    useEffect(() => {
+        if (isAuth) navigate('/dashboard')
+    }, [isAuth, navigate])
 
     const handleLogin = async (e) => {
         e.preventDefault(); setError(''); setLoading(true)
@@ -554,6 +558,7 @@ export default function App() {
                                 <LandingPage />
                             </PublicLayout>
                         } />
+                        <Route path="/login" element={<LoginPage />} />
                         {/* Protected routes - auth required (AppLayout renders the full route table) */}
                         <Route path="*" element={<ProtectedRoutes />} />
                     </Routes>
@@ -571,7 +576,7 @@ function ProtectedRoutes() {
     
     useEffect(() => {
         if (!isAuth) {
-            navigate('/')
+            navigate('/login')
         }
     }, [isAuth, navigate])
     

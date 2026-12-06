@@ -201,7 +201,7 @@ export default function LandingPage() {
 
     const handleCtaClick = (destination) => {
         if (destination === '/app') {
-            navigate('/app')
+            navigate('/login')
         } else if (destination.startsWith('http')) {
             window.open(destination, '_blank', 'noopener,noreferrer')
         } else {

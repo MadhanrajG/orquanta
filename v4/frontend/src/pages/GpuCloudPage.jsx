@@ -80,8 +80,18 @@ export default function GpuCloudPage() {
   }
 
   const stopDeployment = async (id) => {
-    await fetch(`${API}/api/v1/deployments/${id}`, { method: 'DELETE', headers: { ...authHeader(token) } })
-    await loadAll()
+    try {
+      const res = await fetch(`${API}/api/v1/deployments/${id}`, { method: 'DELETE', headers: { ...authHeader(token) } })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        setLaunchError(err.detail || err.error || `Failed to stop deployment (${res.status})`)
+        return
+      }
+      setLaunchError('')
+      await loadAll()
+    } catch (e) {
+      setLaunchError(e.message || 'Failed to reach OrQuanta API to stop deployment')
+    }
   }
 
   const isRealProviders = readiness?.readiness?.has_real_providers ?? false

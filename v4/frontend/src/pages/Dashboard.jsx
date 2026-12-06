@@ -107,31 +107,43 @@ export default function Dashboard() {
     const token = getToken()
     if (!token) return
     let ws = null
-    try {
-      const wsBase = (API || window.location.origin).replace(/^http/, 'ws')
-      ws = new WebSocket(`${wsBase}/ws/agent-stream`, [`bearer.${token}`])
-      ws.onopen = () => setWsConnected(true)
-      ws.onclose = () => setWsConnected(false)
-      ws.onerror = () => setWsConnected(false)
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data)
-          if (msg && msg.agent) {
-            setAuditEntries(prev => [{
-              agent: msg.agent,
-              action: msg.action || msg.event || 'stream_event',
-              reasoning: msg.thought || msg.message || JSON.stringify(msg),
-              timestamp: msg.timestamp || new Date().toISOString(),
-            }, ...prev.slice(0, 14)])
-          }
-        } catch {
-          // ignore malformed event frames
+    let reconnectTimer = null
+    let stopped = false
+    const connect = () => {
+      if (stopped) return
+      try {
+        const wsBase = (API || window.location.origin).replace(/^http/, 'ws')
+        ws = new WebSocket(`${wsBase}/ws/agent-stream`, [`bearer.${token}`])
+        ws.onopen = () => setWsConnected(true)
+        ws.onclose = () => {
+          setWsConnected(false)
+          if (!stopped) reconnectTimer = setTimeout(connect, 3000)
         }
+        ws.onerror = () => setWsConnected(false)
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data)
+            if (msg && msg.agent) {
+              setAuditEntries(prev => [{
+                agent: msg.agent,
+                action: msg.action || msg.event || 'stream_event',
+                reasoning: msg.thought || msg.message || JSON.stringify(msg),
+                timestamp: msg.timestamp || new Date().toISOString(),
+              }, ...prev.slice(0, 14)])
+            }
+          } catch {
+            // ignore malformed event frames
+          }
+        }
+      } catch {
+        setWsConnected(false)
+        if (!stopped) reconnectTimer = setTimeout(connect, 3000)
       }
-    } catch {
-      setWsConnected(false)
     }
+    connect()
     return () => {
+      stopped = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
       if (ws && ws.readyState < 2) ws.close()
     }
   }, [])
