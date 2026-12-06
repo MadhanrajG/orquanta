@@ -18,8 +18,8 @@ from alembic.script import ScriptDirectory
 
 from v4.tests.test_helpers import alembic_config
 
-EXPECTED_HEAD = "011_support_tickets"
-PREV = "010_billing_notebooks"
+EXPECTED_HEAD = "012_deployment_org"
+PREV = "011_support_tickets"
 
 
 def _cfg(db_url: str):
@@ -42,6 +42,15 @@ def _tables(db_path: str) -> set:
     conn.close()
     engine.dispose()
     return names
+
+
+def _columns(db_path: str, table: str) -> set:
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    conn = engine.connect()
+    cols = {c["name"] for c in sa.inspect(conn).get_columns(table)}
+    conn.close()
+    engine.dispose()
+    return cols
 
 
 def test_single_linear_head():
@@ -73,17 +82,17 @@ def test_latest_migration_round_trips():
     try:
         cfg = _cfg(f"sqlite:///{db_path}")
         command.upgrade(cfg, "head")
-        assert "support_tickets" in _tables(db_path)
+        assert "organization_id" in _columns(db_path, "deployments")
 
-        # Downgrade the latest migration.
+        # Downgrade the latest migration (drops organization_id).
         command.downgrade(cfg, PREV)
         assert _version(db_path) == PREV
-        assert "support_tickets" not in _tables(db_path), "downgrade must drop support_tickets"
+        assert "organization_id" not in _columns(db_path, "deployments")
 
-        # Re-upgrade — table recreated, revision restored.
+        # Re-upgrade — column re-added, revision restored.
         command.upgrade(cfg, "head")
         assert _version(db_path) == EXPECTED_HEAD
-        assert "support_tickets" in _tables(db_path), "re-upgrade must recreate support_tickets"
+        assert "organization_id" in _columns(db_path, "deployments")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 

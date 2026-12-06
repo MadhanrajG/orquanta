@@ -47,6 +47,7 @@ _ENSURED = False
 _COLUMNS = [
     "deployment_id", "model_id", "hf_id", "engine", "quantisation",
     "gpu_model", "gpu_count", "provider", "region", "status",
+    "organization_id",
     "instance_id", "inference_endpoint", "health_endpoint", "api_key_prefix",
     "hourly_rate_usd", "deploy_job_id", "failure_reason", "created_at",
     "ready_at", "is_real",
@@ -85,8 +86,9 @@ _DDL = """
         gpu_model          TEXT NOT NULL DEFAULT '',
         gpu_count          INTEGER NOT NULL DEFAULT 1,
         provider           TEXT NOT NULL DEFAULT '',
-        region             TEXT NOT NULL DEFAULT '',
-        status             TEXT NOT NULL DEFAULT 'pending',
+        region               TEXT NOT NULL DEFAULT '',
+        status               TEXT NOT NULL DEFAULT 'pending',
+        organization_id      TEXT NOT NULL DEFAULT '',
         instance_id        TEXT,
         inference_endpoint TEXT,
         health_endpoint    TEXT,
@@ -118,6 +120,14 @@ def ensure_table() -> None:
             cur.close()
         else:
             conn.execute(_DDL)
+            # Upgrade pre-existing SQLite deployments tables (created before
+            # organization_id existed) by adding the column if absent. Legacy
+            # rows get '' (unknown tenant) and are never matched by a real org.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(deployments)").fetchall()}
+            if "organization_id" not in cols:
+                conn.execute(
+                    "ALTER TABLE deployments ADD COLUMN organization_id TEXT NOT NULL DEFAULT ''"
+                )
             conn.commit()
         conn.close()
         _ENSURED = True
@@ -149,6 +159,7 @@ def _coerce(record: dict) -> tuple:
         record.get("provider", ""),
         record.get("region", ""),
         record.get("status", "pending"),
+        record.get("organization_id", "") or "",
         record.get("instance_id"),
         record.get("inference_endpoint"),
         record.get("health_endpoint"),
@@ -233,13 +244,12 @@ def set_status(
         logger.warning(f"[deployment_store] set_status failed: {exc}")
 
 
-def get(deployment_id: str) -> Optional[dict[str, Any]]:
+def get(deployment_id: str, organization_id: Optional[str] = None) -> Optional[dict[str, Any]]:
     """Fetch one deployment as a dict, or None.
 
-    NOTE: the persistent ``deployments`` table has no ``organization_id`` column
-    (schema is Alembic-owned). Tenant scoping for user-facing reads is enforced
-    in the API layer on the in-process record store; cross-tenant reads here are
-    only performed by the system reconciler.
+    When ``organization_id`` is provided the lookup is tenant-scoped and returns
+    None for a deployment owned by another org (or a legacy ''-owned record).
+    System callers (reconciler) pass ``organization_id=None`` to read any record.
     """
     _ensure()
     ph = _ph()
@@ -247,13 +257,25 @@ def get(deployment_id: str) -> Optional[dict[str, Any]]:
         conn = _get_db()
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute(f"SELECT * FROM deployments WHERE deployment_id = {ph}", (deployment_id,))
+            if organization_id is not None:
+                cur.execute(
+                    f"SELECT * FROM deployments WHERE deployment_id = {ph} AND organization_id = {ph}",
+                    (deployment_id, organization_id),
+                )
+            else:
+                cur.execute(f"SELECT * FROM deployments WHERE deployment_id = {ph}", (deployment_id,))
             row = cur.fetchone()
             cur.close()
         else:
-            row = conn.execute(
-                f"SELECT * FROM deployments WHERE deployment_id = {ph}", (deployment_id,)
-            ).fetchone()
+            if organization_id is not None:
+                row = conn.execute(
+                    f"SELECT * FROM deployments WHERE deployment_id = {ph} AND organization_id = {ph}",
+                    (deployment_id, organization_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    f"SELECT * FROM deployments WHERE deployment_id = {ph}", (deployment_id,)
+                ).fetchone()
         conn.close()
         return dict(row) if row else None
     except Exception as exc:
@@ -261,20 +283,37 @@ def get(deployment_id: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def load_all() -> list[dict[str, Any]]:
-    """Load all deployment records (for startup restore). Returns [] on error."""
+def load_all(organization_id: Optional[str] = None) -> list[dict[str, Any]]:
+    """Load deployment records (for startup restore). Returns [] on error.
+
+    ``organization_id=None`` (default) loads every record for the system
+    reconciler; pass an org to load only that tenant's records.
+    """
     _ensure()
+    ph = _ph()
     try:
         conn = _get_db()
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute("SELECT * FROM deployments ORDER BY created_at")
+            if organization_id is not None:
+                cur.execute(
+                    f"SELECT * FROM deployments WHERE organization_id = {ph} ORDER BY created_at",
+                    (organization_id,),
+                )
+            else:
+                cur.execute("SELECT * FROM deployments ORDER BY created_at")
             rows = [dict(r) for r in cur.fetchall()]
             cur.close()
         else:
-            rows = [dict(r) for r in conn.execute(
-                "SELECT * FROM deployments ORDER BY created_at"
-            ).fetchall()]
+            if organization_id is not None:
+                rows = [dict(r) for r in conn.execute(
+                    f"SELECT * FROM deployments WHERE organization_id = {ph} ORDER BY created_at",
+                    (organization_id,),
+                ).fetchall()]
+            else:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT * FROM deployments ORDER BY created_at"
+                ).fetchall()]
         conn.close()
         return rows
     except Exception as exc:
