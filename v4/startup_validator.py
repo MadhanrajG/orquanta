@@ -105,6 +105,12 @@ ENV_SPEC: list[EnvCheck] = [
     # ── Notifications ────────────────────────────────────────────────────
     EnvCheck("SLACK_WEBHOOK_URL",     "info",     "Slack webhook for alerts"),
 
+    # ── Error reporting & SSO (INFO — optional features) ─────────────────
+    EnvCheck("SENTRY_DSN",           "info",     "Sentry DSN for error reporting (disabled if unset)"),
+    EnvCheck("OIDC_ISSUER",          "info",     "Enterprise OIDC SSO issuer URL (Entra ID/Okta/Auth0)"),
+    EnvCheck("OIDC_CLIENT_ID",       "info",     "Enterprise OIDC SSO client id"),
+    EnvCheck("OIDC_CLIENT_SECRET",   "info",     "Enterprise OIDC SSO client secret", secret=True),
+
     # ── App config ───────────────────────────────────────────────────────
     EnvCheck("CORS_ORIGINS",          "warning",  "Allowed CORS origins (CSV) — required in production, must not contain '*'", default=""),
     EnvCheck("PORT",                  "info",     "HTTP server port", default="8000"),

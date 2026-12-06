@@ -68,6 +68,12 @@ services:
         sync: false   # Optional – enables Claude reasoning
       - key: SENTRY_DSN
         sync: false   # Optional – error tracking
+      - key: OIDC_ISSUER
+        sync: false   # Optional – enterprise OIDC SSO issuer (e.g. Entra ID/Okta)
+      - key: OIDC_CLIENT_ID
+        sync: false   # Optional – enterprise OIDC SSO client id
+      - key: OIDC_CLIENT_SECRET
+        sync: false   # Optional – enterprise OIDC SSO client secret
 
   # ── Persistent Celery worker: executes durable GPU jobs (orquanta.jobs) and
   #    ops tasks (orquanta.ops: reconciler, outbox flush). CPU-only service — no

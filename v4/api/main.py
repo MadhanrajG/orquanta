@@ -34,6 +34,7 @@ from .routers.vero import router as vero_router
 from .routers.nemoclaw import router as nemoclaw_router
 from .routers.uix import router as uix_router
 from .routers.oauth import router as oauth_router
+from .routers.oidc_sso import router as oidc_sso_router
 from .routers.api_keys import router as api_keys_router
 from .routers.byok import router as byok_router
 from .routers.rag import router as rag_router
@@ -514,6 +515,14 @@ try:
 except Exception as _e:
     import logging as _l
     _l.getLogger("orquanta.main").warning(f"[Phase5A] OTel setup failed (non-fatal): {_e}")
+
+# ── Sentry error reporting (optional, fail-safe) ──────────────────────────────
+try:
+    from v4.observability.sentry import init_sentry as _init_sentry
+    _init_sentry()
+except Exception as _e:
+    import logging as _l
+    _l.getLogger("orquanta.main").warning(f"[Sentry] setup failed (non-fatal): {_e}")
 
 
 # Register LAST -> runs OUTERMOST (executes before anything else, wraps all responses)
@@ -1575,6 +1584,7 @@ app.include_router(vero_router)     # /api/v1/vero -- Vero meta-agent
 app.include_router(nemoclaw_router) # /api/v1/nemoclaw -- NemoClaw cognitive layer
 app.include_router(uix_router)      # /api/v1/uix -- UIXAgent autonomous UI/UX diagnostics
 app.include_router(oauth_router)    # /auth/google + /auth/github -- OAuth2 SSO
+app.include_router(oidc_sso_router) # /auth/oidc/* -- enterprise OIDC SSO (PKCE)
 app.include_router(api_keys_router) # /api/v1/api-keys -- programmatic access keys
 app.include_router(byok_router)     # /api/v1/byok -- customer-owned provider credentials (BYOK)
 app.include_router(rag_router)      # /api/v1/rag -- document ingestion + RAG Q&A (Phase 6)
