@@ -2,6 +2,7 @@
 // Enterprise security overview for models, agents, tools, policies and risk.
 // No decorative security indicators — all data from real backend APIs.
 import React, { useState, useEffect, useCallback } from 'react'
+import { notify } from '../components/toast.jsx'
 
 const API = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -299,7 +300,7 @@ function IdentitiesTab() {
       await apiFetch('/api/v1/trust/identities', { method: 'POST', body: JSON.stringify(form) })
       reload()
     } catch (e) {
-      alert(e.message)
+      notify(e.message, 'error', 7000)
     } finally {
       setCreating(false)
     }
@@ -361,7 +362,7 @@ function ModelSecurityTab() {
       setResult(r)
       reload()
     } catch (e) {
-      alert(e.message)
+      notify(e.message, 'error', 7000)
     } finally {
       setAssessing(false)
     }
@@ -497,7 +498,7 @@ function GovernanceTab() {
   const [approving, setApproving]   = useState(false)
 
   const doApprove = async (requestId) => {
-    if (!approverId.trim()) { alert('Enter approver ID — must be a named human, not "system".'); return }
+    if (!approverId.trim()) { notify('Enter approver ID — must be a named human, not "system".', 'warning'); return }
     setApproving(true)
     try {
       await apiFetch(`/api/v1/trust/governance/queue/${requestId}/approve`, {
@@ -505,7 +506,7 @@ function GovernanceTab() {
       })
       reload()
     } catch (e) {
-      alert(e.message)
+      notify(e.message, 'error', 7000)
     } finally {
       setApproving(false)
     }

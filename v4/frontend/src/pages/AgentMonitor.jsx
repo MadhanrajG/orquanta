@@ -9,18 +9,24 @@ import ErgoStudioPanel from '../components/ErgoStudioPanel.jsx'
 function useApi(endpoint) {
   const { token } = useContext(AuthContext)
   const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
   useEffect(() => {
+    let cancelled = false
     const go = async () => {
       try {
         const r = await fetch(`${API}${endpoint}`, { headers: { Authorization: `Bearer ${token}` } })
-        if (r.ok) setData(await r.json())
-      } catch { }
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        const json = await r.json()
+        if (!cancelled) { setData(json); setError(null) }
+      } catch (e) {
+        if (!cancelled) setError(e?.message || 'Network error')
+      }
     }
     go()
     const t = setInterval(go, 8000)
-    return () => clearInterval(t)
+    return () => { cancelled = true; clearInterval(t) }
   }, [endpoint, token])
-  return data
+  return [data, error]
 }
 
 const AGENT_NODES = [
@@ -110,8 +116,8 @@ function ThoughtStream({ agentKey, color, token }) {
 export default function AgentMonitor() {
   const { token } = useAuth()
   const [activeNode, setActiveNode] = useState('master_orchestrator')
-  const agents = useApi('/api/v1/agents')
-  const agentCaps = useApi('/api/v1/agents/capabilities')
+  const [agents, agentsError] = useApi('/api/v1/agents')
+  const [agentCaps] = useApi('/api/v1/agents/capabilities')
 
   const rawAgents = agents?.agents
   const agentMap = Array.isArray(rawAgents)
@@ -138,6 +144,14 @@ export default function AgentMonitor() {
       />
 
       <div style={{ marginBottom: 16 }}><AgentHealthCard /></div>
+      {agentsError && !agents && (
+        <Card style={{ marginBottom: 16, padding: '12px 16px', borderColor: 'rgba(217,119,6,0.45)', background: 'rgba(217,119,6,0.10)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ShieldAlert size={18} style={{ color: '#d97706' }} />
+          <span style={{ color: '#d97706', fontSize: '0.8125rem', fontWeight: 600 }}>
+            Agent API unreachable ({agentsError}). Showing an empty/last-known state — retrying every 8s.
+          </span>
+        </Card>
+      )}
       {agents?.emergency_stop_active && (
         <Card style={{ marginBottom: 16, padding: '12px 16px', borderColor: 'rgba(248,113,113,0.45)', background: 'var(--oq-danger-soft)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <ShieldAlert size={18} style={{ color: 'var(--oq-danger)' }} />

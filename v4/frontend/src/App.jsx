@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { CommandPalette, ShortcutsModal, useCommandPalette } from './components/CommandPalette.jsx'
 import OnboardingWizard from './components/OnboardingWizard.jsx'
+import Toaster from './components/toast.jsx'
 import { DarkSidebar, Topbar } from './components/AppShell.jsx'
 import PwaLayer from './components/PwaLayer.jsx'
 import ConsentBanner from './components/ConsentBanner.jsx'
@@ -528,6 +529,7 @@ function AppLayout() {
             <OnboardingWizard />
             {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onNavigate={navigate} />}
             {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+            <Toaster />
         </div>
     )
 }

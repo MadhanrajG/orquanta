@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { API } from '../api.js'
+import { notify } from './toast.jsx'
 
 /* """ Command Palette + Keyboard Shortcuts """""""""""""""""""""""""""""
  - Cmd/Ctrl+K open command palette
@@ -146,15 +147,15 @@ function CommandPalette({ onClose, onNavigate }) {
  method:'POST',
  headers: token ? { Authorization: `Bearer ${token}` } : {},
  })
- if (res.ok) {
- alert('Emergency stop activated. All autonomous provisioning halted.')
- } else {
- const err = await res.json().catch(() => ({}))
- alert(`Emergency stop failed (${res.status}): ${err.detail || 'Unauthorized or server error'}`)
- }
- } catch {
- alert('Failed to reach OrQuanta API for emergency stop.')
- }
+  if (res.ok) {
+  notify('Emergency stop activated. All autonomous provisioning halted.', 'success')
+  } else {
+  const err = await res.json().catch(() => ({}))
+  notify(`Emergency stop failed (${res.status}): ${err.detail || 'Unauthorized or server error'}`, 'error', 7000)
+  }
+  } catch {
+  notify('Failed to reach OrQuanta API for emergency stop.', 'error', 7000)
+  }
  }
  }
  }, [onClose, onNavigate])
