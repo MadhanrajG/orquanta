@@ -140,8 +140,13 @@ def create_job(
     try:
         cur = conn.cursor()
 
-        # Check idempotency — return existing job if key already used
-        cur.execute(f"SELECT * FROM jobs WHERE idempotency_key = {PH}", (idem_key,))
+        # Check idempotency — return existing job only within the SAME tenant.
+        # Scoping by organization_id prevents a cross-org key collision from
+        # returning another tenant's job.
+        cur.execute(
+            f"SELECT * FROM jobs WHERE idempotency_key = {PH} AND organization_id = {PH}",
+            (idem_key, organization_id),
+        )
         existing = cur.fetchone()
         if existing:
             logger.info(f"[JobDB] Idempotent create: job {dict(existing).get('id')} already exists for key {idem_key}")

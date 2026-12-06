@@ -18,8 +18,8 @@ from alembic.script import ScriptDirectory
 
 from v4.tests.test_helpers import alembic_config
 
-EXPECTED_HEAD = "012_deployment_org"
-PREV = "011_support_tickets"
+EXPECTED_HEAD = "013_job_idem_composite"
+PREV = "012_deployment_org"
 
 
 def _cfg(db_url: str):
@@ -53,6 +53,15 @@ def _columns(db_path: str, table: str) -> set:
     return cols
 
 
+def _indexes(db_path: str, table: str) -> set:
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    conn = engine.connect()
+    idx = {ix["name"] for ix in sa.inspect(conn).get_indexes(table)}
+    conn.close()
+    engine.dispose()
+    return idx
+
+
 def test_single_linear_head():
     cfg = _cfg("sqlite://")
     script = ScriptDirectory.from_config(cfg)
@@ -82,17 +91,18 @@ def test_latest_migration_round_trips():
     try:
         cfg = _cfg(f"sqlite:///{db_path}")
         command.upgrade(cfg, "head")
-        assert "organization_id" in _columns(db_path, "deployments")
+        # 013 swaps the global unique index for a composite (org, idem) one.
+        assert "ix_jobs_org_idem" in _indexes(db_path, "jobs")
+        assert "ix_jobs_idempotency_key" not in _indexes(db_path, "jobs")
 
-        # Downgrade the latest migration (drops organization_id).
         command.downgrade(cfg, PREV)
         assert _version(db_path) == PREV
-        assert "organization_id" not in _columns(db_path, "deployments")
+        assert "ix_jobs_idempotency_key" in _indexes(db_path, "jobs")
+        assert "ix_jobs_org_idem" not in _indexes(db_path, "jobs")
 
-        # Re-upgrade — column re-added, revision restored.
         command.upgrade(cfg, "head")
         assert _version(db_path) == EXPECTED_HEAD
-        assert "organization_id" in _columns(db_path, "deployments")
+        assert "ix_jobs_org_idem" in _indexes(db_path, "jobs")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
