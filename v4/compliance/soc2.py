@@ -152,6 +152,41 @@ def _c_edge_transport_security() -> tuple[bool, str]:
     return ok, f"edge security-header verifier={verifier}"
 
 
+def _c_secret_detection() -> tuple[bool, str]:
+    scanner = _exists("v4", "security", "secret_scan.py")
+    non_silent = False
+    if scanner:
+        try:
+            with open(_p("v4", "security", "secret_scan.py"), encoding="utf-8") as fh:
+                non_silent = "return 1" in fh.read()
+        except OSError:
+            non_silent = False
+    ok = scanner and non_silent
+    return ok, f"secret_scan.py={scanner}; non-silent (exit 1 on findings)={non_silent}"
+
+
+def _c_abuse_prevention() -> tuple[bool, str]:
+    limiter = _exists("v4", "api", "middleware", "rate_limit.py")
+    # Applied = rate_limit_dependency is used as a route dependency anywhere
+    # under api/ (routers), not just declared in the middleware module.
+    applied_in: list[str] = []
+    api_root = _p("v4", "api")
+    for dirpath, _dirs, files in os.walk(api_root):
+        for fn in files:
+            if not fn.endswith(".py") or fn == "rate_limit.py":
+                continue
+            fp = os.path.join(dirpath, fn)
+            try:
+                with open(fp, encoding="utf-8") as fh:
+                    if "Depends(rate_limit_dependency)" in fh.read():
+                        applied_in.append(os.path.relpath(fp, _ROOT).replace("\\", "/"))
+            except OSError:
+                continue
+    ok = limiter and bool(applied_in)
+    return ok, (f"rate_limit.py={limiter}; applied in {len(applied_in)} router(s)"
+                f"{': ' + ', '.join(sorted(applied_in)) if applied_in else ''}")
+
+
 CONTROLS: list[Control] = [
     Control("CC6.1", "Logical access is restricted", "security",
             "Authentication/authorization middleware and signed sessions.", _c_access_control),
@@ -165,6 +200,10 @@ CONTROLS: list[Control] = [
             "Aggregated security scan with non-silent strict mode.", _c_change_management),
     Control("CC7.4", "Dependency vulnerability management", "security",
             "Production requirements scanned by pip-audit.", _c_dependency_vuln_mgmt),
+    Control("CC7.1", "Hard-coded secret detection", "security",
+            "Non-silent tracked-file secret scanner.", _c_secret_detection),
+    Control("CC6.6", "Abuse prevention / rate limiting", "security",
+            "Rate limiter applied to sensitive routes.", _c_abuse_prevention),
     Control("CC8.1", "Backup & recovery", "availability",
             "Backup/restore ops + documented runbook.", _c_backup_recovery),
     Control("A1.2", "Availability monitoring", "availability",
