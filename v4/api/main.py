@@ -1758,6 +1758,16 @@ if os.path.isdir(_DIST_DIR):
         if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
+        # Serve real static files that live at the dist root (service worker,
+        # web manifest, PWA icons) so installability works behind the SPA
+        # fallback. The /app/ base prefix is stripped before resolving.
+        _rel = (path or "").lstrip("/")
+        if _rel.startswith("app/"):
+            _rel = _rel[len("app/"):]
+        if _rel:
+            _candidate = os.path.abspath(os.path.join(_DIST_DIR, _rel))
+            if _candidate.startswith(_DIST_DIR) and os.path.isfile(_candidate):
+                return FileResponse(_candidate)
         return FileResponse(os.path.join(_DIST_DIR, "index.html"))
 else:
     # Frontend not built - tell developers clearly

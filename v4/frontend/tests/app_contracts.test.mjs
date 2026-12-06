@@ -142,3 +142,48 @@ test('ObservabilityCentre labels data quality honestly and uses real APIs', () =
     assert.ok(src.includes(label), `DataQualityBadge must support ${label}`)
   }
 })
+
+test('PWA manifest is valid and installable', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve('public', 'manifest.webmanifest'), 'utf8'))
+  assert.equal(manifest.display, 'standalone')
+  assert.equal(manifest.start_url, '/app/')
+  assert.equal(manifest.scope, '/app/')
+  assert.ok(manifest.name && manifest.short_name, 'manifest must have name and short_name')
+  assert.match(manifest.theme_color, /^#[0-9A-Fa-f]{6}$/)
+  const icons = manifest.icons || []
+  assert.ok(icons.some((i) => i.sizes === '192x192'), 'must include a 192x192 icon')
+  assert.ok(icons.some((i) => i.sizes === '512x512'), 'must include a 512x512 icon')
+  assert.ok(icons.some((i) => /maskable/.test(i.purpose || '')), 'must include a maskable icon')
+  for (const icon of icons) {
+    assert.ok(fs.existsSync(path.resolve('public', icon.src.replace(/^\//, ''))), `icon ${icon.src} must exist in public/`)
+  }
+})
+
+test('index.html links the manifest, theme-color, and apple touch icon', () => {
+  const html = fs.readFileSync(path.resolve('index.html'), 'utf8')
+  assert.match(html, /rel="manifest"/)
+  assert.match(html, /name="theme-color"/)
+  assert.match(html, /rel="apple-touch-icon"/)
+  assert.match(html, /viewport-fit=cover/, 'viewport must opt into safe-area insets')
+})
+
+test('Service worker exists and the app registers it with offline + update handling', () => {
+  const sw = fs.readFileSync(path.resolve('public', 'sw.js'), 'utf8')
+  assert.match(sw, /addEventListener\('install'/)
+  assert.match(sw, /addEventListener\('fetch'/)
+  assert.match(sw, /SKIP_WAITING/, 'SW must support skipWaiting for updates')
+
+  const pwa = fs.readFileSync(path.join(SRC_DIR, 'components', 'PwaLayer.jsx'), 'utf8')
+  assert.match(pwa, /serviceWorker[\s\S]*?\.register\(/, 'PwaLayer must register the service worker')
+  assert.match(pwa, /navigator\.onLine|offline/, 'PwaLayer must surface offline state')
+  assert.match(pwa, /updatefound|SKIP_WAITING/, 'PwaLayer must surface available updates')
+})
+
+test('Device notifications are opt-in and honest (local only, no remote push)', () => {
+  const notify = fs.readFileSync(path.join(SRC_DIR, 'lib', 'notify.js'), 'utf8')
+  assert.match(notify, /Notification\.requestPermission/, 'must request permission explicitly')
+  assert.match(notify, /Notification\.permission !== 'granted'/, 'must gate on granted permission')
+  assert.match(notify, /orquanta_device_notifications/, 'must persist opt-in state')
+  // No remote push subscription (no VAPID / pushManager.subscribe) — local only.
+  assert.doesNotMatch(notify, /pushManager|VAPID|applicationServerKey/, 'must not claim remote push')
+})

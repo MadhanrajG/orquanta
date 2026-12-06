@@ -11,6 +11,7 @@ import {
 import { CommandPalette, ShortcutsModal, useCommandPalette } from './components/CommandPalette.jsx'
 import OnboardingWizard from './components/OnboardingWizard.jsx'
 import { DarkSidebar, Topbar } from './components/AppShell.jsx'
+import PwaLayer from './components/PwaLayer.jsx'
 import PlatformHome from './pages/PlatformHome.jsx'
 import Workspace from './pages/Workspace.jsx'
 import './theme.css'
@@ -554,6 +555,7 @@ export default function App() {
                         {/* Protected routes - auth required (AppLayout renders the full route table) */}
                         <Route path="*" element={<ProtectedRoutes />} />
                     </Routes>
+                    <PwaLayer />
                 </BrowserRouter>
             </AuthProvider>
         </ErrorBoundary>

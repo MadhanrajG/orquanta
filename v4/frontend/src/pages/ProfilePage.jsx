@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { User, Key, Bell, Shield, Save, Eye, EyeOff, Copy, RefreshCw, CheckCircle, Plus, Trash2, Globe, Zap, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import { useAuth } from '../App.jsx'
+import { deviceNotificationsSupported, deviceNotificationPermission, deviceNotificationsOptedIn, requestDeviceNotifications, disableDeviceNotifications } from '../lib/notify.js'
 
 const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
 
@@ -32,6 +33,21 @@ export default function ProfilePage() {
         Object.fromEntries(NOTIFICATION_ITEMS.map(n => [n.id, true]))
     )
     const [notifSaved, setNotifSaved] = useState(false)
+
+    // Device (OS) notifications opt-in — local only, no remote push backend.
+    const [deviceNotif, setDeviceNotif] = useState(() => ({
+        supported: deviceNotificationsSupported(),
+        permission: deviceNotificationPermission(),
+        optedIn: deviceNotificationsOptedIn(),
+    }))
+    const requestDeviceNotif = async () => {
+        const perm = await requestDeviceNotifications()
+        setDeviceNotif({ supported: deviceNotificationsSupported(), permission: perm, optedIn: perm === 'granted' })
+    }
+    const disableDeviceNotif = () => {
+        disableDeviceNotifications()
+        setDeviceNotif(s => ({ ...s, optedIn: false }))
+    }
 
     // API key management state
     const [apiKeys, setApiKeys] = useState([])
@@ -726,6 +742,40 @@ export default function ProfilePage() {
                         {saving ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
                         {saving ? 'Saving...' : 'Save Preferences'}
                     </button>
+                </div>
+            )}
+
+            {/* Device notifications opt-in (PWA / OS-level, local only) */}
+            {tab === 'notifications' && (
+                <div className="glass-card p-6 space-y-3 mt-5">
+                    <h3 className="text-slate-100 font-semibold flex items-center gap-2">
+                        <Bell size={16} className="text-indigo-400" /> Device Notifications
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                        Receive OS-level alerts for job completion and failures while OrQuanta is installed
+                        as an app or running in the background. This is a local capability on this device —
+                        no remote push service is contacted.
+                    </p>
+                    {!deviceNotif.supported ? (
+                        <p className="text-xs text-slate-400">This browser does not support device notifications.</p>
+                    ) : deviceNotif.permission === 'denied' ? (
+                        <p className="text-xs text-amber-400">
+                            Notifications are blocked. Enable them in your browser's site settings, then reload.
+                        </p>
+                    ) : deviceNotif.optedIn && deviceNotif.permission === 'granted' ? (
+                        <div className="flex items-center gap-3">
+                            <span className="text-xs text-emerald-400 flex items-center gap-1">
+                                <CheckCircle size={14} /> Device notifications enabled
+                            </span>
+                            <button type="button" className="btn-secondary text-xs" onClick={disableDeviceNotif}>
+                                Disable
+                            </button>
+                        </div>
+                    ) : (
+                        <button type="button" className="btn-primary flex items-center gap-2" onClick={requestDeviceNotif}>
+                            <Bell size={14} /> Enable device notifications
+                        </button>
+                    )}
                 </div>
             )}
         </motion.div>

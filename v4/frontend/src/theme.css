@@ -303,6 +303,18 @@
 .oq-main-dark { padding: 28px; background: var(--oq-bg); }
 .oq-main-light { padding: 28px; background: #F8FAFC; min-height: calc(100vh - var(--oq-topbar-h)); }
 
+/* Safe-area support for notched devices (iPhone) when installed as a PWA */
+@supports (padding: max(0px)) {
+  .oq-main-dark, .oq-main-light {
+    padding-left: max(28px, env(safe-area-inset-left));
+    padding-right: max(28px, env(safe-area-inset-right));
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  .oq-topbar {
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
 /* Scrim behind the mobile drawer */
 .oq-scrim {
   position: fixed; inset: 0; background: rgba(0,0,0,0.6);
