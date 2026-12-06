@@ -234,7 +234,13 @@ def set_status(
 
 
 def get(deployment_id: str) -> Optional[dict[str, Any]]:
-    """Fetch one deployment as a dict, or None."""
+    """Fetch one deployment as a dict, or None.
+
+    NOTE: the persistent ``deployments`` table has no ``organization_id`` column
+    (schema is Alembic-owned). Tenant scoping for user-facing reads is enforced
+    in the API layer on the in-process record store; cross-tenant reads here are
+    only performed by the system reconciler.
+    """
     _ensure()
     ph = _ph()
     try:

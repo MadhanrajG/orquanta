@@ -1026,6 +1026,7 @@ def create_model_deployment(
         provider=provider,
         region=region,
         status="provisioning" if is_real else "mock",
+        organization_id=org_id,
         hourly_rate_usd=hourly_rate,
         deploy_job_id=deploy_job_id,
         created_at=datetime.now(timezone.utc).isoformat(),
@@ -1090,9 +1091,11 @@ async def api_deploy_model(
 
 @deploy_router.get("", summary="List model deployments")
 async def api_list_deployments(current_user: Dict = Depends(get_current_user)):
+    org_id = current_user.get("org_id") or ""
+    mine = [d for d in _DEPLOYMENTS.values() if (getattr(d, "organization_id", "") or "") == org_id]
     return {
-        "deployments": [d.to_dict() for d in _DEPLOYMENTS.values()],
-        "total": len(_DEPLOYMENTS),
+        "deployments": [d.to_dict() for d in mine],
+        "total": len(mine),
     }
 
 
@@ -1106,7 +1109,8 @@ async def api_get_deployment(
     current_user: Dict = Depends(get_current_user),
 ):
     d = _DEPLOYMENTS.get(deployment_id)
-    if not d:
+    org_id = current_user.get("org_id") or ""
+    if not d or (getattr(d, "organization_id", "") or "") != org_id:
         raise HTTPException(status_code=404, detail="Deployment not found.")
     return d.to_dict()
 
@@ -1121,7 +1125,8 @@ async def api_delete_deployment(
     current_user: Dict = Depends(get_current_user),
 ):
     d = _DEPLOYMENTS.get(deployment_id)
-    if not d:
+    org_id = current_user.get("org_id") or ""
+    if not d or (getattr(d, "organization_id", "") or "") != org_id:
         raise HTTPException(status_code=404, detail="Deployment not found.")
 
     if d.status in ("stopped", "failed"):
