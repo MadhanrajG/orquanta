@@ -23,6 +23,7 @@
 - Toast notification system (replaces blocking alert()) — IMPLEMENTED.
 
 ## 3. Verified end-to-end workflows
+- **Full browser E2E (Playwright + live uvicorn + built SPA, logged in as orquanta.founder@gmail.com, auto-registered locally): 10/10 checks PASS, 0 uncaught page errors, 0 server 5xx.** Journeys: register+login, /auth/me org, API key create+revoke, GPU cloud + local CPU job, Model Hub + Playground inference, Goals + Agent Monitor, RAG upload/search/delete, Cost/Billing/Free-tier notebook download, Command Palette, and a 33-route React-mount sweep. Only 4xx are expected `403` on `/admin/*` (founder is not an admin — correct role-gating). — LOCALLY VERIFIED.
 - Login/registration E2E (Playwright): form renders → register → redirect `/app/dashboard` → token stored → 0 console errors — LOCALLY VERIFIED.
 - Full browser journeys A–F (Playwright + live uvicorn + built SPA): register→login→API key create/revoke, GPU cloud + local job, Model Hub playground inference, Goals→Agent Monitor, RAG upload/search/delete, Cost/Billing/Free Tier — LOCALLY VERIFIED (1 passed).
 - Frontend served by FastAPI from repo root AND foreign cwd; `/`, `/app/`, `/app/*` → 200 HTML; `/app/assets/*` → 200 JS; `/api/*` unknown → 404 (not index.html) — LOCALLY VERIFIED.
@@ -43,6 +44,7 @@
 - MEDIUM: frontend UX polish — new reusable toast system (`components/toast.jsx`) replaces blocking `alert()` in CommandPalette emergency-stop and TrustCentre (create/assess/approve); AgentMonitor now surfaces an "Agent API unreachable" banner instead of swallowing fetch errors; `/forgot-password` confirmed routed — LOCALLY VERIFIED.
 - (Prior) SPA fallback serving index.html for API paths — fixed earlier (`e01a5cc`), re-verified.
 - CI FIX: `ExecutionPipeline.get_stats()` raised `TypeError` on queued jobs (`duration_seconds=None`) — exposed only by CI's reverse-file-order full run. Guarded `duration_seconds`/`gpu_count`/`cost_usd` with `or 0` — LOCALLY VERIFIED (40 passed).
+- E2E FIX: `GpuCloudPage` fetched `/api/v1/pricing` (no trailing slash) but the route was `/api/v1/pricing/` → 404 (silent empty price list). Added a no-slash route alias + aligned the caller — LOCALLY VERIFIED (E2E 10/10, pricing test 2 passed).
 - Test infra: real browser E2E journeys A–F pass; real-asset SPA serving test (`test_frontend_serving.py`) + `ORQUANTA_FRONTEND_DIST` override; job cross-tenant isolation tests (`test_job_tenant_isolation.py`).
 
 ## 5. Test results
