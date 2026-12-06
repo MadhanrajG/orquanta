@@ -103,7 +103,7 @@ test('Refactored screens use the shared design system (ui.jsx) and dark routes',
   const appSrc = fs.readFileSync(path.join(SRC_DIR, 'App.jsx'), 'utf8')
   const darkRoutes = appSrc.match(/DARK_ROUTES\s*=\s*\[([^\]]+)\]/)
   assert.ok(darkRoutes, 'DARK_ROUTES must be defined')
-  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/audit', '/costs', '/admin', '/trust', '/observe']) {
+  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/audit', '/costs', '/admin', '/trust', '/observe', '/deploy']) {
     assert.ok(darkRoutes[1].includes(`'${route}'`), `DARK_ROUTES must include ${route}`)
   }
   for (const page of ['Dashboard.jsx', 'JobManager.jsx', 'MarketplacePage.jsx', 'AgentMonitor.jsx', 'AuditLog.jsx', 'CostAnalytics.jsx']) {
@@ -116,4 +116,18 @@ test('No fabricated savings metrics or emojis in BillingPage', () => {
   const src = fs.readFileSync(path.join(PAGES_DIR, 'BillingPage.jsx'), 'utf8')
   assert.doesNotMatch(src, /Average GPU savings|Idle compute eliminated|ROI at/)
   assert.doesNotMatch(src, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u)
+})
+
+test('DeploymentWizard uses real APIs and never fakes success', () => {
+  const src = fs.readFileSync(path.join(PAGES_DIR, 'DeploymentWizardPage.jsx'), 'utf8')
+  // Real backend contract endpoints
+  assert.match(src, /\/api\/v1\/wizard\/sessions/)
+  assert.match(src, /\/api\/v1\/deployments\/\$\{session\.deployment_id\}/)
+  assert.match(src, /check-compatibility/)
+  // Honest states: demo/mock banner + ready only on real status
+  assert.match(src, /Demo mode/)
+  assert.match(src, /deployment\?\.status === 'ready'/)
+  assert.match(src, /is_real/)
+  // No hardcoded "success" that bypasses backend status
+  assert.doesNotMatch(src, /deployment (successful|complete)!/i)
 })
