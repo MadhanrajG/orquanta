@@ -103,7 +103,7 @@ test('Refactored screens use the shared design system (ui.jsx) and dark routes',
   const appSrc = fs.readFileSync(path.join(SRC_DIR, 'App.jsx'), 'utf8')
   const darkRoutes = appSrc.match(/DARK_ROUTES\s*=\s*\[([^\]]+)\]/)
   assert.ok(darkRoutes, 'DARK_ROUTES must be defined')
-  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/audit', '/costs', '/admin', '/trust']) {
+  for (const route of ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/audit', '/costs', '/admin', '/trust', '/observe']) {
     assert.ok(darkRoutes[1].includes(`'${route}'`), `DARK_ROUTES must include ${route}`)
   }
   for (const page of ['Dashboard.jsx', 'JobManager.jsx', 'MarketplacePage.jsx', 'AgentMonitor.jsx', 'AuditLog.jsx', 'CostAnalytics.jsx']) {

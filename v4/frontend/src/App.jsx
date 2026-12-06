@@ -444,7 +444,7 @@ function AppLayout() {
     const { paletteOpen, setPaletteOpen, shortcutsOpen, setShortcutsOpen } = useCommandPalette(navigate)
 
     // Dark full-bleed routes (new OrQuanta pages) vs legacy light-surface pages
-    const DARK_ROUTES = ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/platform', '/studio', '/playground', '/code', '/inference', '/gpu', '/api-keys', '/audit', '/costs', '/admin', '/trust']
+    const DARK_ROUTES = ['/dashboard', '/jobs', '/marketplace', '/agents', '/models', '/billing', '/platform', '/studio', '/playground', '/code', '/inference', '/gpu', '/api-keys', '/audit', '/costs', '/admin', '/trust', '/observe']
     const isDark = DARK_ROUTES.includes(location.pathname)
 
     // Per-route document.title
@@ -457,7 +457,7 @@ function AppLayout() {
     useEffect(() => { setMobileOpen(false) }, [location.pathname])
 
     return (
-        <div className="oq-app">
+        <div className={`oq-app ${isDark ? 'dark' : ''}`}>
             <DarkSidebar mobileOpen={mobileOpen} onNavigate={() => setMobileOpen(false)} />
             {mobileOpen && (
                 <div className="oq-scrim" onClick={() => setMobileOpen(false)} />
