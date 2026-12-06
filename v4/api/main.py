@@ -34,6 +34,9 @@ from .routers.vero import router as vero_router
 from .routers.nemoclaw import router as nemoclaw_router
 from .routers.uix import router as uix_router
 from .routers.oauth import router as oauth_router
+from .routers.oidc_sso import router as oidc_sso_router
+from .routers.privacy import router as privacy_router
+from .routers.support import router as support_router
 from .routers.api_keys import router as api_keys_router
 from .routers.byok import router as byok_router
 from .routers.rag import router as rag_router
@@ -514,6 +517,14 @@ try:
 except Exception as _e:
     import logging as _l
     _l.getLogger("orquanta.main").warning(f"[Phase5A] OTel setup failed (non-fatal): {_e}")
+
+# ── Sentry error reporting (optional, fail-safe) ──────────────────────────────
+try:
+    from v4.observability.sentry import init_sentry as _init_sentry
+    _init_sentry()
+except Exception as _e:
+    import logging as _l
+    _l.getLogger("orquanta.main").warning(f"[Sentry] setup failed (non-fatal): {_e}")
 
 
 # Register LAST -> runs OUTERMOST (executes before anything else, wraps all responses)
@@ -1575,7 +1586,10 @@ app.include_router(vero_router)     # /api/v1/vero -- Vero meta-agent
 app.include_router(nemoclaw_router) # /api/v1/nemoclaw -- NemoClaw cognitive layer
 app.include_router(uix_router)      # /api/v1/uix -- UIXAgent autonomous UI/UX diagnostics
 app.include_router(oauth_router)    # /auth/google + /auth/github -- OAuth2 SSO
+app.include_router(oidc_sso_router) # /auth/oidc/* -- enterprise OIDC SSO (PKCE)
 app.include_router(api_keys_router) # /api/v1/api-keys -- programmatic access keys
+app.include_router(privacy_router)  # /api/v1/privacy -- GDPR data-subject rights
+app.include_router(support_router)  # /api/v1/support -- Help Center ticket wiring
 app.include_router(byok_router)     # /api/v1/byok -- customer-owned provider credentials (BYOK)
 app.include_router(rag_router)      # /api/v1/rag -- document ingestion + RAG Q&A (Phase 6)
 # ── Phase 3: Inference Platform ──────────────────────────────────────────────
@@ -1735,8 +1749,13 @@ async def readiness_check():
 
 # Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ # Serve built React frontend ─────────────────────────────────────────────────
 
-# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix
-_DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
+# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix.
+# This is module-location based, so it is independent of the process working
+# directory (repo root, foreign cwd, or the container's /app). An explicit
+# override (ORQUANTA_FRONTEND_DIST) supports non-standard build locations.
+_DIST_DIR = os.getenv("ORQUANTA_FRONTEND_DIST") or os.path.join(
+    os.path.dirname(__file__), "..", "frontend", "dist"
+)
 _DIST_DIR = os.path.abspath(_DIST_DIR)
 
 if os.path.isdir(_DIST_DIR):
@@ -1750,20 +1769,33 @@ if os.path.isdir(_DIST_DIR):
 
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)
-    async def serve_react_app(_path: str = ""):
+    async def serve_react_app(path: str = ""):
         """Serve the React SPA - index.html handles all client-side routes."""
-        # Don't serve React for API routes
-        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+        # Don't serve React for API routes. Match on the first path segment so
+        # API/auth/ws requests can never fall through to index.html.
+        _seg = (path or "").lstrip("/").split("/", 1)[0]
+        if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
+        # Serve real static files that live at the dist root (service worker,
+        # web manifest, PWA icons) so installability works behind the SPA
+        # fallback. The /app/ base prefix is stripped before resolving.
+        _rel = (path or "").lstrip("/")
+        if _rel.startswith("app/"):
+            _rel = _rel[len("app/"):]
+        if _rel:
+            _candidate = os.path.abspath(os.path.join(_DIST_DIR, _rel))
+            if _candidate.startswith(_DIST_DIR) and os.path.isfile(_candidate):
+                return FileResponse(_candidate)
         return FileResponse(os.path.join(_DIST_DIR, "index.html"))
 else:
     # Frontend not built - tell developers clearly
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)
-    async def react_not_built(_path: str = ""):
+    async def react_not_built(path: str = ""):
         # Don't serve React for API routes
-        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+        _seg = (path or "").lstrip("/").split("/", 1)[0]
+        if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
         return HTMLResponse(

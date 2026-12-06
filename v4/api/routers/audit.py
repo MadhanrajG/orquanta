@@ -50,3 +50,15 @@ async def get_spend_summary(admin: dict = Depends(require_admin)) -> dict[str, A
 async def get_governor_stats(_: dict = Depends(get_current_user)) -> dict[str, Any]:
     """Return Safety Governor statistics: total actions, spend, emergency stop status."""
     return get_governor().get_stats()
+
+
+@router.get("/soc2", summary="SOC 2 control evidence (admin only)")
+async def get_soc2_controls(admin: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Return evidence-based SOC 2 control status (admin only).
+
+    Maps implemented engineering controls to the AICPA Trust Services Criteria.
+    Verdicts are derived from concrete evidence and fail closed — this is an
+    engineering-control snapshot, not a certification or audit opinion.
+    """
+    from ...compliance import soc2
+    return soc2.evaluate()

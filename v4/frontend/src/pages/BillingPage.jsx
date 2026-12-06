@@ -70,9 +70,9 @@ export default function BillingPage() {
     // Check URL params for success/cancel
     const params = new URLSearchParams(window.location.search);
     if (params.get('success') === 'true') {
-      setMessage('✅ Subscription activated! Welcome to OrQuanta.');
+      setMessage('Subscription activated. Welcome to OrQuanta.');
     } else if (params.get('cancelled') === 'true') {
-      setMessage('ℹ️ Checkout cancelled. Your free trial is still active.');
+      setMessage('Checkout cancelled. Your free trial is still active.');
     }
 
     fetchSubscription();
@@ -229,7 +229,6 @@ export default function BillingPage() {
           gap: '1rem',
           fontSize: '0.9rem',
         }}>
-          <span style={{ fontSize: '1.2rem', flexShrink: 0 }}> </span>
           <div>
             <span style={{ color: '#fbbf24', fontWeight: 700 }}>Billing gateway not configured. </span>
             <span style={{ color: '#94a3b8' }}>
@@ -437,14 +436,14 @@ export default function BillingPage() {
         marginBottom: '2rem',
       }}>
         <h3 style={{ color: '#f1f5f9', fontWeight: 700, marginBottom: '1rem' }}>
-          Why OrQuanta Pays for Itself
+          Transparent, usage-based billing
         </h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.5rem' }}>
           {[
-            { label: 'Average GPU savings', value: '60%', sub: 'vs list price' },
-            { label: 'Time saved per job', value: '45 min', sub: 'no manual provisioning' },
-            { label: 'Idle compute eliminated', value: '87%', sub: 'auto-terminate on completion' },
-            { label: 'ROI at $5K/mo spend', value: '30×', sub: 'after OrQuanta fees' },
+            { label: 'Pay only for what you use', value: 'Usage-based', sub: 'Metered per job' },
+            { label: 'Cost shown per workload', value: 'Per-job', sub: 'Recorded usage' },
+            { label: 'Cancel your plan', value: 'Anytime', sub: 'No lock-in' },
+            { label: 'Usage history below', value: 'Transparent', sub: 'From completed jobs' },
           ].map((stat) => (
             <div key={stat.label} style={{ textAlign: 'center' }}>
               <div style={{

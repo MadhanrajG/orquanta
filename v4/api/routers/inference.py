@@ -976,6 +976,34 @@ def create_model_deployment(
     deployment_id = str(uuid.uuid4())
     hourly_rate = 2.50 * gpu_count  # Estimated fallback; real pricing from provider
 
+    # Per-tenant budget gate — evaluated BEFORE any provider resource is created.
+    from ...inference.budget import BudgetExceeded, enforce_org_budget
+
+    org_deployments = [
+        d for d in _DEPLOYMENTS.values()
+        if (getattr(d, "organization_id", "") or "") == org_id
+    ]
+    try:
+        from ...execution.job_db import daily_incurred_spend_usd
+        incurred = daily_incurred_spend_usd(org_id)
+    except Exception:
+        incurred = 0.0
+    try:
+        budget = enforce_org_budget(
+            org_id, org_deployments, extra_hourly_usd=hourly_rate, incurred_usd=incurred
+        )
+    except BudgetExceeded as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "budget_exceeded",
+                "message": "Projected daily spend exceeds the organization budget cap.",
+                "projected_daily_cost_usd": round(exc.projected_usd, 4),
+                "daily_cap_usd": round(exc.cap_usd, 4),
+                "basis": "incurred_plus_projected_committed_burn",
+            },
+        )
+
     spec = build_deployment_spec(
         deployment_id=deployment_id,
         model_id=model_id,
@@ -1026,6 +1054,7 @@ def create_model_deployment(
         provider=provider,
         region=region,
         status="provisioning" if is_real else "mock",
+        organization_id=org_id,
         hourly_rate_usd=hourly_rate,
         deploy_job_id=deploy_job_id,
         created_at=datetime.now(timezone.utc).isoformat(),
@@ -1047,6 +1076,8 @@ def create_model_deployment(
         "warnings": compat.warnings,
     }
     response["estimated_hourly_cost_usd"] = hourly_rate
+    if budget is not None:
+        response["budget"] = budget
 
     if not is_real:
         response["mock_note"] = spec.get("note", "")
@@ -1090,9 +1121,11 @@ async def api_deploy_model(
 
 @deploy_router.get("", summary="List model deployments")
 async def api_list_deployments(current_user: Dict = Depends(get_current_user)):
+    org_id = current_user.get("org_id") or ""
+    mine = [d for d in _DEPLOYMENTS.values() if (getattr(d, "organization_id", "") or "") == org_id]
     return {
-        "deployments": [d.to_dict() for d in _DEPLOYMENTS.values()],
-        "total": len(_DEPLOYMENTS),
+        "deployments": [d.to_dict() for d in mine],
+        "total": len(mine),
     }
 
 
@@ -1106,7 +1139,8 @@ async def api_get_deployment(
     current_user: Dict = Depends(get_current_user),
 ):
     d = _DEPLOYMENTS.get(deployment_id)
-    if not d:
+    org_id = current_user.get("org_id") or ""
+    if not d or (getattr(d, "organization_id", "") or "") != org_id:
         raise HTTPException(status_code=404, detail="Deployment not found.")
     return d.to_dict()
 
@@ -1121,13 +1155,60 @@ async def api_delete_deployment(
     current_user: Dict = Depends(get_current_user),
 ):
     d = _DEPLOYMENTS.get(deployment_id)
-    if not d:
+    org_id = current_user.get("org_id") or ""
+    if not d or (getattr(d, "organization_id", "") or "") != org_id:
         raise HTTPException(status_code=404, detail="Deployment not found.")
 
     if d.status in ("stopped", "failed"):
         return {"message": "Deployment already stopped.", "deployment_id": deployment_id}
 
-    # Mark as stopping; real teardown handled by Phase 2 Celery cancel_job
+    # Real deployments must terminate the backing GPU via the durable job
+    # (which calls _safe_terminate on the provider instance). We never claim a
+    # confirmed termination unless the cancel flow succeeded; otherwise we
+    # report "pending" and leave the record in a non-terminal "stopping" state
+    # so the reconciler can retry. Mock deployments have no provider resource.
+    if getattr(d, "is_real", False) and getattr(d, "deploy_job_id", None):
+        try:
+            from ...execution.durable_pipeline import cancel_durable_job
+
+            res = cancel_durable_job(
+                d.deploy_job_id,
+                user_id=current_user.get("sub"),
+                organization_id=org_id,
+            )
+        except Exception as exc:
+            logger.error("[deploy] cancel_durable_job raised for %s: %s", deployment_id, exc)
+            res = {"error": f"cancel_exception: {exc}"}
+
+        if res.get("error"):
+            d.status = "stopping"
+            try:
+                deployment_store.set_status(
+                    deployment_id, "stopping", failure_reason=f"cancel:{res.get('error')}"
+                )
+            except Exception as exc:
+                logger.warning("[deploy] persist stopping failed: %s", exc)
+            return {
+                "message": "GPU termination requested but not confirmed; will retry.",
+                "termination": "pending",
+                "detail": res,
+                "deployment_id": deployment_id,
+            }
+
+        d.status = "stopped"
+        try:
+            deployment_store.set_status(deployment_id, "stopped", failure_reason="stopped by user")
+        except Exception as exc:
+            logger.warning("[deploy] persist stop failed: %s", exc)
+        logger.info("[deploy] Deployment %s stopped (GPU termination requested) by user=%s",
+                    deployment_id, current_user.get("sub"))
+        return {
+            "message": "Deployment stopped; GPU termination requested.",
+            "termination": "requested",
+            "deployment_id": deployment_id,
+        }
+
+    # Mock / no real provider job — nothing to terminate on the provider side.
     d.status = "stopped"
     try:
         deployment_store.set_status(deployment_id, "stopped", failure_reason="stopped by user")
@@ -1135,4 +1216,4 @@ async def api_delete_deployment(
         logger.warning("[deploy] persist stop failed: %s", exc)
     logger.info("[deploy] Deployment %s stopped by user=%s", deployment_id, current_user.get("sub"))
 
-    return {"message": "Deployment stopped. GPU resources will be cleaned up.", "deployment_id": deployment_id}
+    return {"message": "Deployment stopped.", "termination": "not_applicable", "deployment_id": deployment_id}

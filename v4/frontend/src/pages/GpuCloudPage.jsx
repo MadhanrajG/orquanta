@@ -28,7 +28,7 @@ export default function GpuCloudPage() {
     try {
       const [hRes, pRes, jRes, dRes, rRes, cRes] = await Promise.all([
         fetch(`${API}/providers/health`, { signal: AbortSignal.timeout(10000) }),
-        fetch(`${API}/api/v1/pricing?limit=12`, { signal: AbortSignal.timeout(10000) }),
+        fetch(`${API}/api/v1/pricing/?limit=12`, { signal: AbortSignal.timeout(10000) }),
         fetch(`${API}/api/v1/jobs?limit=20`, { headers: { ...authHeader(token) }, signal: AbortSignal.timeout(10000) }),
         fetch(`${API}/api/v1/deployments`, { headers: { ...authHeader(token) }, signal: AbortSignal.timeout(10000) }),
         fetch(`${API}/health/readiness`, { signal: AbortSignal.timeout(10000) }),
@@ -80,8 +80,18 @@ export default function GpuCloudPage() {
   }
 
   const stopDeployment = async (id) => {
-    await fetch(`${API}/api/v1/deployments/${id}`, { method: 'DELETE', headers: { ...authHeader(token) } })
-    await loadAll()
+    try {
+      const res = await fetch(`${API}/api/v1/deployments/${id}`, { method: 'DELETE', headers: { ...authHeader(token) } })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        setLaunchError(err.detail || err.error || `Failed to stop deployment (${res.status})`)
+        return
+      }
+      setLaunchError('')
+      await loadAll()
+    } catch (e) {
+      setLaunchError(e.message || 'Failed to reach OrQuanta API to stop deployment')
+    }
   }
 
   const isRealProviders = readiness?.readiness?.has_real_providers ?? false

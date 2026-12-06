@@ -4,7 +4,8 @@
  * These are additive; legacy pages are untouched.
  */
 import { motion } from 'framer-motion'
-import { Loader2 } from 'lucide-react'
+import { Loader2, X, Search } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 
 export function Card({ className = '', hover = false, children, ...rest }) {
   return <div className={`oq-card ${hover ? 'oq-card-hover' : ''} ${className}`} {...rest}>{children}</div>
@@ -113,6 +114,107 @@ export function Progress({ value = 0, tone = 'accent', height = 6 }) {
   return (
     <div style={{ height, background: 'var(--oq-surface-2)', borderRadius: 999, overflow: 'hidden' }}>
       <div style={{ height: '100%', width: `${Math.max(0, Math.min(100, value))}%`, background: color, borderRadius: 999, transition: 'width .5s ease' }} />
+    </div>
+  )
+}
+
+/* ---- Accessible dialog primitives ---------------------------------------- */
+
+export function Modal({ open, onClose, title, children, maxWidth = 520 }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.() }
+    window.addEventListener('keydown', onKey)
+    // Move focus into the dialog for keyboard users.
+    const t = setTimeout(() => ref.current?.focus?.(), 0)
+    return () => { window.removeEventListener('keydown', onKey); clearTimeout(t) }
+  }, [open, onClose])
+  if (!open) return null
+  return (
+    <div className="oq-scrim" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.() }}>
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === 'string' ? title : undefined}
+        style={{ width: '100%', maxWidth, background: 'var(--oq-surface)', border: '1px solid var(--oq-border)', borderRadius: 'var(--oq-r-lg)', boxShadow: 'var(--oq-shadow-lg)', padding: 24, maxHeight: '85vh', overflow: 'auto' }}
+      >
+        {(title || onClose) && (
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+            <div>{title}</div>
+            {onClose && <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close dialog"><X size={18} /></Button>}
+          </div>
+        )}
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export function ConfirmDialog({
+  open, title = 'Are you sure?', message,
+  confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'primary',
+  loading = false, onConfirm, onCancel,
+}) {
+  return (
+    <Modal open={open} onClose={loading ? undefined : onCancel} title={<h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>{title}</h3>} maxWidth={420}>
+      {message && <p style={{ margin: '0 0 18px', fontSize: '0.875rem', color: 'var(--oq-text-2)', lineHeight: 1.6 }}>{message}</p>}
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+        <Button onClick={onCancel} disabled={loading}>{cancelLabel}</Button>
+        <Button variant={tone} loading={loading} disabled={loading} onClick={onConfirm}>{confirmLabel}</Button>
+      </div>
+    </Modal>
+  )
+}
+
+/* ---- Tabs ---------------------------------------------------------------- */
+
+export function Tabs({ tabs, value, onChange, ariaLabel = 'Tabs' }) {
+  return (
+    <div role="tablist" aria-label={ariaLabel} style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--oq-border)', marginBottom: 24, flexWrap: 'wrap' }}>
+      {tabs.map((t) => {
+        const Icon = t.icon
+        const active = value === t.id
+        return (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(t.id)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px',
+              border: 'none', borderRadius: '8px 8px 0 0', cursor: 'pointer',
+              background: 'transparent',
+              color: active ? 'var(--oq-text)' : 'var(--oq-text-2)',
+              fontWeight: active ? 600 : 500, fontSize: '0.8125rem',
+              borderBottom: active ? '2px solid var(--oq-accent)' : '2px solid transparent',
+            }}
+          >
+            {Icon && <Icon size={14} />} {t.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ---- Search input -------------------------------------------------------- */
+
+export function SearchInput({ value, onChange, placeholder = 'Search…', ariaLabel = 'Search' }) {
+  return (
+    <div style={{ position: 'relative', maxWidth: 480 }}>
+      <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--oq-text-3)' }} />
+      <input
+        className="oq-input"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        style={{ paddingLeft: 36 }}
+      />
     </div>
   )
 }

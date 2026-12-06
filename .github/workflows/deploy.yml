@@ -107,6 +107,9 @@ jobs:
       - name: Bandit (HIGH severity only — fail build)
         run: bandit -r v4/ -x v4/tests --severity-level high -q
 
+      - name: Aggregated security gate (A2 — fail if bandit missing/failing)
+        run: python -m v4.ops.security_scan --require bandit --json
+
       - name: Safety (known CVEs)
         run: safety check -r requirements_deploy.txt --full-report || true
 

@@ -4,7 +4,7 @@ import {
     Cpu, Zap, Shield, BarChart2, Globe, Layers,
     ArrowRight, CheckCircle, ChevronRight, Terminal,
     Brain, Cloud, DollarSign, Lock, Users, Rocket,
-    GitBranch, Eye, ExternalLink, Menu, X
+    GitBranch, Eye, ExternalLink, Menu, X, Crown
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
@@ -201,7 +201,7 @@ export default function LandingPage() {
 
     const handleCtaClick = (destination) => {
         if (destination === '/app') {
-            navigate('/app')
+            navigate('/login')
         } else if (destination.startsWith('http')) {
             window.open(destination, '_blank', 'noopener,noreferrer')
         } else {

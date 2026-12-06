@@ -76,29 +76,41 @@ def start_benchmark(body: BenchmarkRequest, current_user: Dict = Depends(_get_cu
     """
     from v4.inference.benchmark_engine import BenchmarkConfig, BenchmarkRunner
 
-    # Check deployment exists and is ready (best-effort; not all deployments tracked)
+    # Resolve the deployment from the REAL in-memory store (vllm_adapter),
+    # which holds DeploymentRecord objects. The previous code imported a
+    # non-existent engine_interface._DEPLOYMENTS and treated entries as dicts,
+    # so readiness/tenant checks never ran and every benchmark silently used
+    # mock data. We now enforce tenant scope + readiness and read the correct
+    # field (inference_endpoint).
     endpoint_url = ""
     is_real = False
+    engine = "unknown"
+    dep = None
     try:
-        from v4.inference.engine_interface import _DEPLOYMENTS
-        dep = _DEPLOYMENTS.get(body.deployment_id)
-        if dep is None:
-            # Allow benchmark to run in mock mode against unknown deployment IDs
-            pass
-        elif dep.get("status") != "ready":
+        from v4.inference.vllm_adapter import _DEPLOYMENTS as _REAL_DEPLOYMENTS
+        dep = _REAL_DEPLOYMENTS.get(body.deployment_id)
+    except Exception:
+        dep = None
+
+    if dep is not None:
+        tenant_id = current_user.get("tenant_id") or ""
+        dep_org = getattr(dep, "organization_id", "") or ""
+        if dep_org and dep_org != tenant_id:
+            raise HTTPException(status_code=404, detail="Deployment not found.")
+        status = getattr(dep, "status", "")
+        if status != "ready":
             raise HTTPException(
                 status_code=409,
-                detail=f"Deployment '{body.deployment_id}' is not ready (status: {dep.get('status')}). Cannot benchmark."
+                detail=f"Deployment '{body.deployment_id}' is not ready (status: {status}). Cannot benchmark."
             )
-        else:
-            endpoint_url = dep.get("endpoint_url", "")
-            is_real = bool(endpoint_url)
-    except ImportError:
-        pass  # engine_interface not yet available
+        endpoint_url = getattr(dep, "inference_endpoint", None) or ""
+        engine = getattr(dep, "engine", "unknown") or "unknown"
+        is_real = bool(getattr(dep, "is_real", False)) and bool(endpoint_url)
+    # Unknown deployment IDs fall through to synthetic mock mode (clearly labelled).
 
     config = BenchmarkConfig(
         model_id=body.model_id,
-        engine="unknown",
+        engine=engine,
         context_length=body.context_length,
         num_requests=body.num_requests,
         concurrency=body.concurrency,

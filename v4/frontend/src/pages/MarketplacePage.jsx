@@ -1,129 +1,104 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '../App.jsx'
+import { API } from '../api.js'
 import {
-  Search, Package, Cpu, Wrench, GitBranch, Shield, User, Download,
-  CheckCircle, XCircle, Clock, AlertTriangle, ChevronRight, Filter,
-  Star, Lock, Globe, ArrowRight, BarChart2, ExternalLink, RefreshCw
+  Package, Cpu, Wrench, GitBranch, Shield, User, Download,
+  CheckCircle, XCircle, Clock, AlertTriangle, ChevronRight,
+  Star, Globe, RefreshCw,
 } from 'lucide-react'
-
-const API = import.meta.env.VITE_API_BASE_URL || ''
+import { Card, Button, Badge, PageHeader, EmptyState, Modal, Tabs, SearchInput } from '../components/ui.jsx'
 
 const TABS = [
-  { id: 'home',      label: 'Discover',    icon: Globe },
-  { id: 'models',    label: 'Models',      icon: Cpu },
-  { id: 'agents',    label: 'Agents',      icon: Package },
-  { id: 'tools',     label: 'MCP Tools',   icon: Wrench },
-  { id: 'workflows', label: 'Workflows',   icon: GitBranch },
-  { id: 'installed', label: 'Installed',   icon: Download },
-  { id: 'publish',   label: 'Publish',     icon: User },
+  { id: 'home',      label: 'Discover',  icon: Globe },
+  { id: 'models',    label: 'Models',    icon: Cpu },
+  { id: 'agents',    label: 'Agents',    icon: Package },
+  { id: 'tools',     label: 'MCP Tools', icon: Wrench },
+  { id: 'workflows', label: 'Workflows', icon: GitBranch },
+  { id: 'installed', label: 'Installed', icon: Download },
+  { id: 'publish',   label: 'Publish',   icon: User },
 ]
 
-const TRUST_BADGE = {
-  SECURITY_REVIEWED: { label: 'Security Reviewed', color: '#10B981', icon: CheckCircle },
-  METADATA_VERIFIED: { label: 'Verified',           color: '#3B82F6', icon: Shield },
-  PENDING_REVIEW:    { label: 'Pending Review',      color: '#F59E0B', icon: Clock },
-  RESTRICTED:        { label: 'Restricted',          color: '#F97316', icon: AlertTriangle },
-  REJECTED:          { label: 'Rejected',            color: '#EF4444', icon: XCircle },
-  REVOKED:           { label: 'Revoked',             color: '#6B7280', icon: XCircle },
+const TRUST = {
+  SECURITY_REVIEWED: { label: 'Security Reviewed', tone: 'success', icon: CheckCircle },
+  METADATA_VERIFIED: { label: 'Verified',          tone: 'accent',  icon: Shield },
+  PENDING_REVIEW:    { label: 'Pending Review',     tone: 'warning', icon: Clock },
+  RESTRICTED:        { label: 'Restricted',         tone: 'warning', icon: AlertTriangle },
+  REJECTED:          { label: 'Rejected',           tone: 'danger',  icon: XCircle },
+  REVOKED:           { label: 'Revoked',            tone: 'default', icon: XCircle },
 }
 
 function TrustBadge({ status }) {
-  const cfg = TRUST_BADGE[status] || TRUST_BADGE['PENDING_REVIEW']
+  const cfg = TRUST[status] || TRUST.PENDING_REVIEW
   const Icon = cfg.icon
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 4,
-      background: cfg.color + '18', border: `1px solid ${cfg.color}40`,
-      color: cfg.color, borderRadius: 20, padding: '2px 10px', fontSize: 11, fontWeight: 600,
-    }}>
-      <Icon size={10} /> {cfg.label}
-    </span>
-  )
+  return <Badge tone={cfg.tone}><Icon size={11} /> {cfg.label}</Badge>
 }
 
 function LicenceBadge({ licence }) {
   const risk = {
-    'apache-2.0': '#10B981', 'mit': '#10B981', 'openrail': '#10B981',
-    'llama2': '#F59E0B', 'llama3': '#F59E0B', 'gemma': '#F59E0B',
-    'cc-by-nc-4.0': '#EF4444', 'other': '#6B7280', 'unknown': '#6B7280',
+    'apache-2.0': 'success', 'mit': 'success', 'openrail': 'success',
+    'llama2': 'warning', 'llama3': 'warning', 'gemma': 'warning',
+    'cc-by-nc-4.0': 'danger', 'other': 'default', 'unknown': 'default',
   }
-  const c = risk[licence?.toLowerCase()] || '#6B7280'
-  return (
-    <span style={{
-      display: 'inline-block', background: c + '18', border: `1px solid ${c}40`,
-      color: c, borderRadius: 12, padding: '1px 8px', fontSize: 10, fontWeight: 600,
-    }}>{licence || 'UNKNOWN'}</span>
-  )
+  return <Badge tone={risk[licence?.toLowerCase()] || 'default'}>{licence || 'UNKNOWN'}</Badge>
 }
 
 function DemoBadge() {
-  return (
-    <span style={{
-      background: '#7C3AED18', border: '1px solid #7C3AED40',
-      color: '#7C3AED', borderRadius: 12, padding: '1px 8px', fontSize: 10, fontWeight: 600,
-    }}>DEMO</span>
-  )
+  return <Badge tone="accent">DEMO</Badge>
 }
 
 function AssetCard({ asset, onInstall, onDetail }) {
   const a = asset.asset || asset
   const trust = a.security?.trust_status || 'PENDING_REVIEW'
   return (
-    <div style={{
-      background: '#fff', border: '1px solid #E2E8F0', borderRadius: 12, padding: 20,
-      cursor: 'pointer', transition: 'all .15s',
-    }}
+    <Card
+      hover
+      role="button"
+      tabIndex={0}
+      aria-label={`View ${a.name}`}
       onClick={() => onDetail && onDetail(a)}
-      onMouseEnter={e => { e.currentTarget.style.borderColor = '#7C6BF0'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(124,107,240,.12)' }}
-      onMouseLeave={e => { e.currentTarget.style.borderColor = '#E2E8F0'; e.currentTarget.style.boxShadow = 'none' }}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDetail && onDetail(a) } }}
+      style={{ padding: 20, cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 10 }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <div style={{ fontWeight: 700, fontSize: 15, color: '#0F172A' }}>{a.name}</div>
-          <div style={{ color: '#64748B', fontSize: 12, marginTop: 2 }}>v{a.version}</div>
+          <div style={{ fontWeight: 700, fontSize: '0.9375rem', color: 'var(--oq-text)' }}>{a.name}</div>
+          <div style={{ color: 'var(--oq-text-3)', fontSize: '0.75rem', marginTop: 2 }}>v{a.version}</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
           {a.is_demo && <DemoBadge />}
-          {a.is_featured && <span style={{ color: '#F59E0B', fontSize: 10 }}><Star size={10} /> Featured</span>}
+          {a.is_featured && <span style={{ color: 'var(--oq-warning)', fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 3 }}><Star size={10} /> Featured</span>}
         </div>
       </div>
-      <div style={{ color: '#475569', fontSize: 13, lineHeight: 1.5, marginBottom: 12, minHeight: 40 }}>
-        {a.description?.slice(0, 120)}{a.description?.length > 120 ? '...' : ''}
+      <div style={{ color: 'var(--oq-text-2)', fontSize: '0.8125rem', lineHeight: 1.5, minHeight: 40 }}>
+        {a.description?.slice(0, 120)}{a.description?.length > 120 ? '…' : ''}
       </div>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <TrustBadge status={trust} />
         <LicenceBadge licence={a.licence} />
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ color: '#94A3B8', fontSize: 11 }}>
-          {a.install_count || 0} installs
-        </div>
-        <button
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
+        <div style={{ color: 'var(--oq-text-3)', fontSize: '0.75rem' }}>{a.install_count || 0} installs</div>
+        <Button
+          size="sm"
+          variant="primary"
+          icon={Download}
           onClick={e => { e.stopPropagation(); onInstall && onInstall(a) }}
-          style={{
-            background: 'linear-gradient(135deg,#7C6BF0,#9B8BF4)', border: 'none',
-            borderRadius: 8, color: '#fff', padding: '6px 14px', fontSize: 12,
-            fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4,
-          }}
-        >
-          <Download size={12} /> Install
-        </button>
+          aria-label={`Install ${a.name}`}
+        >Install</Button>
       </div>
-    </div>
+    </Card>
   )
 }
 
 function AssetGrid({ items, onInstall, onDetail, loading, emptyMsg = 'No assets found.' }) {
   if (loading) return (
     <div style={{ display: 'flex', justifyContent: 'center', padding: 60 }}>
-      <RefreshCw size={24} className="spin" style={{ color: '#7C6BF0', animation: 'spin 1s linear infinite' }} />
+      <RefreshCw size={24} style={{ color: 'var(--oq-accent)', animation: 'spin 1s linear infinite' }} />
     </div>
   )
-  if (!items?.length) return (
-    <div style={{ textAlign: 'center', color: '#94A3B8', padding: 60 }}>{emptyMsg}</div>
-  )
+  if (!items?.length) return <EmptyState title="Nothing here yet" message={emptyMsg} />
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 16 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
       {items.map((item, i) => (
         <AssetCard key={i} asset={item} onInstall={onInstall} onDetail={onDetail} />
       ))}
@@ -177,137 +152,84 @@ function InstallWizard({ asset, onClose, token }) {
   const plan = session?.plan
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-    }}>
-      <div style={{
-        background: '#fff', borderRadius: 16, padding: 32, maxWidth: 540, width: '90%',
-        maxHeight: '85vh', overflow: 'auto',
-      }}>
-        <div style={{ fontWeight: 700, fontSize: 18, color: '#0F172A', marginBottom: 4 }}>
-          Install: {asset.name}
+    <Modal
+      open
+      onClose={loading ? undefined : onClose}
+      title={
+        <div>
+          <div style={{ fontWeight: 700, fontSize: '1.0625rem', color: 'var(--oq-text)' }}>Install: {asset.name}</div>
+          <div style={{ color: 'var(--oq-text-3)', fontSize: '0.8125rem' }}>v{asset.version}</div>
         </div>
-        <div style={{ color: '#64748B', fontSize: 13, marginBottom: 20 }}>v{asset.version}</div>
+      }
+    >
+      {loading && <div style={{ color: 'var(--oq-text-2)', textAlign: 'center', padding: 20 }}>Preparing installation…</div>}
+      {error && (
+        <div style={{ background: 'var(--oq-danger-soft)', border: '1px solid rgba(248,113,113,0.30)', borderRadius: 8, padding: 12, color: 'var(--oq-danger)', fontSize: '0.8125rem', marginBottom: 16 }}>
+          {error}
+        </div>
+      )}
 
-        {loading && <div style={{ color: '#7C6BF0', textAlign: 'center', padding: 20 }}>Preparing installation...</div>}
-        {error && (
-          <div style={{ background: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: 8, padding: 12, color: '#DC2626', fontSize: 13, marginBottom: 16 }}>
-            {error}
+      {step === 'review' && plan && (
+        <div>
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--oq-text-2)', marginBottom: 8 }}>Installation Plan</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {[
+                ['Licence', plan.licence],
+                ['Licence Risk', plan.licence_risk],
+                ['Trust Status', plan.trust_status],
+                ['Integrity Verified', plan.integrity_verified ? 'Yes' : 'No (no manifest)'],
+              ].map(([k, v]) => (
+                <div key={k} style={{ background: 'var(--oq-surface-2)', borderRadius: 8, padding: '8px 12px' }}>
+                  <div style={{ color: 'var(--oq-text-3)', fontSize: 10, marginBottom: 2 }}>{k}</div>
+                  <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oq-text)' }}>{v}</div>
+                </div>
+              ))}
+            </div>
           </div>
-        )}
 
-        {step === 'review' && plan && (
-          <div>
+          {plan.required_permissions?.length > 0 && (
             <div style={{ marginBottom: 16 }}>
-              <div style={{ fontWeight: 600, fontSize: 13, color: '#374151', marginBottom: 8 }}>Installation Plan</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                {[
-                  ['Licence', plan.licence],
-                  ['Licence Risk', plan.licence_risk],
-                  ['Trust Status', plan.trust_status],
-                  ['Integrity Verified', plan.integrity_verified ? 'Yes' : 'No (no manifest)'],
-                ].map(([k, v]) => (
-                  <div key={k} style={{ background: '#F8FAFC', borderRadius: 8, padding: '8px 12px' }}>
-                    <div style={{ color: '#94A3B8', fontSize: 10, marginBottom: 2 }}>{k}</div>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: '#0F172A' }}>{v}</div>
-                  </div>
-                ))}
+              <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--oq-text-2)', marginBottom: 6 }}>Permissions Required</div>
+              {plan.required_permissions.map(p => (
+                <div key={p} style={{ background: 'var(--oq-warning-soft)', border: '1px solid rgba(251,191,36,0.30)', borderRadius: 6, padding: '4px 10px', fontSize: '0.75rem', color: 'var(--oq-warning)', marginBottom: 4 }}>{p}</div>
+              ))}
+              <div style={{ fontSize: '0.6875rem', color: 'var(--oq-text-3)', marginTop: 4 }}>
+                These permissions will be granted under YOUR identity — not the publisher's.
               </div>
             </div>
+          )}
 
-            {plan.required_permissions?.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
-                <div style={{ fontWeight: 600, fontSize: 13, color: '#374151', marginBottom: 6 }}>
-                  Permissions Required
+          {plan.warnings?.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              {plan.warnings.map((w, i) => (
+                <div key={i} style={{ background: 'var(--oq-warning-soft)', border: '1px solid rgba(251,191,36,0.30)', borderRadius: 6, padding: '6px 10px', fontSize: '0.75rem', color: 'var(--oq-warning)', marginBottom: 4, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                  <AlertTriangle size={12} style={{ marginTop: 1, flexShrink: 0 }} /> {w}
                 </div>
-                {plan.required_permissions.map(p => (
-                  <div key={p} style={{
-                    background: '#FFF7ED', border: '1px solid #FED7AA',
-                    borderRadius: 6, padding: '4px 10px', fontSize: 12, color: '#C2410C', marginBottom: 4,
-                  }}>{p}</div>
-                ))}
-                <div style={{ fontSize: 11, color: '#94A3B8', marginTop: 4 }}>
-                  These permissions will be granted under YOUR identity — not the publisher's.
-                </div>
-              </div>
-            )}
-
-            {plan.warnings?.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
-                {plan.warnings.map((w, i) => (
-                  <div key={i} style={{
-                    background: '#FFFBEB', border: '1px solid #FDE68A',
-                    borderRadius: 6, padding: '6px 10px', fontSize: 12, color: '#92400E', marginBottom: 4,
-                    display: 'flex', gap: 6, alignItems: 'flex-start',
-                  }}>
-                    <AlertTriangle size={12} style={{ marginTop: 1, flexShrink: 0 }} /> {w}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
-              <button onClick={onClose} style={{
-                flex: 1, background: '#F1F5F9', border: 'none', borderRadius: 8,
-                padding: '10px', cursor: 'pointer', color: '#475569', fontWeight: 600,
-              }}>Cancel</button>
-              <button
-                onClick={confirm}
-                disabled={!plan.can_proceed}
-                style={{
-                  flex: 2, background: plan.can_proceed
-                    ? 'linear-gradient(135deg,#7C6BF0,#9B8BF4)'
-                    : '#E2E8F0',
-                  border: 'none', borderRadius: 8, padding: '10px', cursor: plan.can_proceed ? 'pointer' : 'not-allowed',
-                  color: plan.can_proceed ? '#fff' : '#94A3B8', fontWeight: 600,
-                }}
-              >
-                {plan.can_proceed ? 'Approve and Install' : `Blocked: ${plan.policy_decision}`}
-              </button>
+              ))}
             </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
+            <Button block onClick={onClose}>Cancel</Button>
+            <Button block variant="primary" onClick={confirm} disabled={!plan.can_proceed}>
+              {plan.can_proceed ? 'Approve and Install' : `Blocked: ${plan.policy_decision}`}
+            </Button>
           </div>
-        )}
+        </div>
+      )}
 
-        {step === 'complete' && (
-          <div style={{ textAlign: 'center', padding: 20 }}>
-            <CheckCircle size={48} color="#10B981" style={{ marginBottom: 12 }} />
-            <div style={{ fontWeight: 700, fontSize: 18, color: '#0F172A', marginBottom: 8 }}>
-              Installation Complete
-            </div>
-            <div style={{ color: '#64748B', fontSize: 13 }}>
-              {asset.name} has been installed. Monitor it from the Installed tab.
-            </div>
-            <button
-              onClick={onClose}
-              style={{
-                marginTop: 20, background: 'linear-gradient(135deg,#7C6BF0,#9B8BF4)',
-                border: 'none', borderRadius: 8, color: '#fff', padding: '10px 24px',
-                fontWeight: 600, cursor: 'pointer',
-              }}
-            >Done</button>
+      {step === 'complete' && (
+        <div style={{ textAlign: 'center', padding: 20 }}>
+          <CheckCircle size={48} style={{ color: 'var(--oq-success)', marginBottom: 12 }} />
+          <div style={{ fontWeight: 700, fontSize: '1.0625rem', color: 'var(--oq-text)', marginBottom: 8 }}>Installation Complete</div>
+          <div style={{ color: 'var(--oq-text-2)', fontSize: '0.8125rem' }}>
+            {asset.name} has been installed. Monitor it from the Installed tab.
           </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function SearchBar({ value, onChange, placeholder }) {
-  return (
-    <div style={{ position: 'relative', maxWidth: 480 }}>
-      <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
-      <input
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        placeholder={placeholder || 'Search...'}
-        style={{
-          width: '100%', padding: '10px 12px 10px 36px',
-          border: '1px solid #E2E8F0', borderRadius: 10, fontSize: 14,
-          color: '#0F172A', background: '#fff', outline: 'none',
-        }}
-      />
-    </div>
+          <div style={{ marginTop: 20 }}><Button variant="primary" onClick={onClose}>Done</Button></div>
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -319,8 +241,8 @@ export default function MarketplacePage() {
   const [assets, setAssets] = useState([])
   const [loading, setLoading] = useState(false)
   const [installations, setInstallations] = useState([])
-  const [installing, setInstalling] = useState(null)   // asset being installed
-  const [detail, setDetail] = useState(null)           // asset detail overlay
+  const [installing, setInstalling] = useState(null)
+  const [detail, setDetail] = useState(null)
 
   const authHdr = { Authorization: `Bearer ${token}` }
 
@@ -372,47 +294,22 @@ export default function MarketplacePage() {
   }, [tab, fetchAssets, fetchInstallations, query])
 
   const handleInstall = (asset) => setInstalling(asset)
+  const changeTab = (id) => { setTab(id); setQuery('') }
 
   return (
-    <div style={{ padding: '24px 32px', maxWidth: 1400, margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 26, fontWeight: 700, color: '#0F172A', margin: 0 }}>
-          AI Marketplace
-        </h1>
-        <p style={{ color: '#64748B', fontSize: 14, marginTop: 4 }}>
-          Discover, install and publish AI models, agents, MCP tools and workflows.
-        </p>
-      </div>
+    <div style={{ maxWidth: 1400, margin: '0 auto' }}>
+      <PageHeader
+        eyebrow="Marketplace"
+        title="AI Marketplace"
+        sub="Discover, install and publish AI models, agents, MCP tools and workflows."
+      />
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #E2E8F0', marginBottom: 24, flexWrap: 'wrap' }}>
-        {TABS.map(t => {
-          const Icon = t.icon
-          return (
-            <button
-              key={t.id}
-              onClick={() => { setTab(t.id); setQuery('') }}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 6,
-                padding: '8px 16px', border: 'none', borderRadius: '8px 8px 0 0',
-                background: tab === t.id ? '#7C6BF0' : 'transparent',
-                color: tab === t.id ? '#fff' : '#64748B',
-                cursor: 'pointer', fontWeight: tab === t.id ? 700 : 500, fontSize: 13,
-                borderBottom: tab === t.id ? '2px solid #7C6BF0' : '2px solid transparent',
-              }}
-            >
-              <Icon size={14} /> {t.label}
-            </button>
-          )
-        })}
-      </div>
+      <Tabs tabs={TABS} value={tab} onChange={changeTab} ariaLabel="Marketplace sections" />
 
-      {/* Home / Discover */}
       {tab === 'home' && (
         <div>
           {overview && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 16, marginBottom: 32 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 32 }}>
               {[
                 { label: 'Models', count: overview.models, icon: Cpu, tab: 'models' },
                 { label: 'Agents', count: overview.agents, icon: Package, tab: 'agents' },
@@ -421,134 +318,96 @@ export default function MarketplacePage() {
               ].map(c => {
                 const Icon = c.icon
                 return (
-                  <div
+                  <Card
                     key={c.label}
-                    onClick={() => setTab(c.tab)}
-                    style={{
-                      background: '#fff', border: '1px solid #E2E8F0', borderRadius: 12,
-                      padding: 20, cursor: 'pointer', textAlign: 'center',
-                    }}
+                    hover
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => changeTab(c.tab)}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); changeTab(c.tab) } }}
+                    style={{ padding: 20, cursor: 'pointer', textAlign: 'center' }}
                   >
-                    <Icon size={28} color="#7C6BF0" style={{ marginBottom: 8 }} />
-                    <div style={{ fontSize: 24, fontWeight: 700, color: '#0F172A' }}>{c.count}</div>
-                    <div style={{ color: '#64748B', fontSize: 13 }}>{c.label}</div>
-                  </div>
+                    <Icon size={28} style={{ color: 'var(--oq-accent)', marginBottom: 8 }} />
+                    <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--oq-text)' }}>{c.count}</div>
+                    <div style={{ color: 'var(--oq-text-3)', fontSize: '0.8125rem' }}>{c.label}</div>
+                  </Card>
                 )
               })}
             </div>
           )}
 
-          <div style={{ marginBottom: 16, fontWeight: 600, fontSize: 16, color: '#0F172A' }}>
-            Featured Assets
-          </div>
+          <div style={{ marginBottom: 16, fontWeight: 600, fontSize: '1rem', color: 'var(--oq-text)' }}>Featured Assets</div>
           {overview?.demo_data_note && (
-            <div style={{
-              background: '#FFFBEB', border: '1px solid #FDE68A',
-              borderRadius: 8, padding: '8px 14px', fontSize: 12, color: '#92400E', marginBottom: 16,
-              display: 'flex', alignItems: 'center', gap: 6,
-            }}>
+            <Card style={{ background: 'var(--oq-warning-soft)', borderColor: 'rgba(251,191,36,0.30)', borderRadius: 8, padding: '8px 14px', fontSize: '0.75rem', color: 'var(--oq-warning)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
               <AlertTriangle size={13} /> {overview.demo_data_note}
-            </div>
+            </Card>
           )}
-          <AssetGrid
-            items={overview?.featured || []}
-            onInstall={handleInstall}
-            onDetail={setDetail}
-            loading={!overview}
-            emptyMsg="No featured assets."
-          />
+          <AssetGrid items={overview?.featured || []} onInstall={handleInstall} onDetail={setDetail} loading={!overview} emptyMsg="No featured assets." />
         </div>
       )}
 
-      {/* Asset Tabs */}
       {['models', 'agents', 'tools', 'workflows'].includes(tab) && (
         <div>
           <div style={{ marginBottom: 20 }}>
-            <SearchBar
-              value={query}
-              onChange={q => { setQuery(q); fetchAssets(tab, q) }}
-              placeholder={`Search ${tab}...`}
-            />
+            <SearchInput value={query} onChange={q => { setQuery(q); fetchAssets(tab, q) }} placeholder={`Search ${tab}…`} ariaLabel={`Search ${tab}`} />
           </div>
           <AssetGrid items={assets} onInstall={handleInstall} onDetail={setDetail} loading={loading} />
         </div>
       )}
 
-      {/* Installed */}
       {tab === 'installed' && (
         <div>
-          <div style={{ fontWeight: 600, fontSize: 15, color: '#0F172A', marginBottom: 16 }}>
-            Installed Assets
-          </div>
+          <div style={{ fontWeight: 600, fontSize: '0.9375rem', color: 'var(--oq-text)', marginBottom: 16 }}>Installed Assets</div>
           {installations.length === 0 ? (
-            <div style={{ textAlign: 'center', color: '#94A3B8', padding: 60 }}>
-              No assets installed yet. Browse the marketplace to get started.
-            </div>
+            <EmptyState title="No installs yet" message="Browse the marketplace to install your first asset." />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {installations.map(r => (
-                <div key={r.installation_id} style={{
-                  background: '#fff', border: '1px solid #E2E8F0', borderRadius: 10,
-                  padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                }}>
+                <Card key={r.installation_id} style={{ padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <div style={{ fontWeight: 600, color: '#0F172A' }}>{r.asset_id}</div>
-                    <div style={{ color: '#64748B', fontSize: 12 }}>v{r.asset_version} · Installed by {r.installed_by}</div>
+                    <div style={{ fontWeight: 600, color: 'var(--oq-text)' }}>{r.asset_id}</div>
+                    <div style={{ color: 'var(--oq-text-3)', fontSize: '0.75rem' }}>v{r.asset_version} · Installed by {r.installed_by}</div>
                   </div>
-                  <span style={{
-                    padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600,
-                    background: r.status === 'ACTIVE' ? '#D1FAE5' : '#F3F4F6',
-                    color: r.status === 'ACTIVE' ? '#065F46' : '#6B7280',
-                  }}>{r.status}</span>
-                </div>
+                  <Badge tone={r.status === 'ACTIVE' ? 'success' : 'default'}>{r.status}</Badge>
+                </Card>
               ))}
             </div>
           )}
         </div>
       )}
 
-      {/* Publish */}
       {tab === 'publish' && (
         <div style={{ maxWidth: 600 }}>
-          <div style={{ fontWeight: 700, fontSize: 18, color: '#0F172A', marginBottom: 8 }}>
-            Publisher Portal
-          </div>
-          <div style={{ color: '#64748B', fontSize: 14, marginBottom: 24, lineHeight: 1.6 }}>
+          <div style={{ fontWeight: 700, fontSize: '1.0625rem', color: 'var(--oq-text)', marginBottom: 8 }}>Publisher Portal</div>
+          <div style={{ color: 'var(--oq-text-2)', fontSize: '0.875rem', marginBottom: 24, lineHeight: 1.6 }}>
             Publish AI models, agents, MCP tools and workflows to the OrQuanta Marketplace.
             All assets go through a trust and security review before publication.
           </div>
           {[
-            { label: 'Register as Publisher', href: '/docs/marketplace/publish', icon: User },
-            { label: 'Submit a Model', href: '/docs/marketplace/models', icon: Cpu },
-            { label: 'Submit an Agent', href: '/docs/marketplace/agents', icon: Package },
-            { label: 'Register an MCP Tool', href: '/docs/marketplace/tools', icon: Wrench },
-            { label: 'Submit a Workflow', href: '/docs/marketplace/workflows', icon: GitBranch },
+            { label: 'Register as Publisher', icon: User },
+            { label: 'Submit a Model', icon: Cpu },
+            { label: 'Submit an Agent', icon: Package },
+            { label: 'Register an MCP Tool', icon: Wrench },
+            { label: 'Submit a Workflow', icon: GitBranch },
           ].map(item => {
             const Icon = item.icon
             return (
-              <div key={item.label} style={{
-                background: '#fff', border: '1px solid #E2E8F0', borderRadius: 10,
-                padding: '16px 20px', marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              }}>
+              <Card key={item.label} style={{ padding: '16px 20px', marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <Icon size={18} color="#7C6BF0" />
-                  <span style={{ fontWeight: 600, color: '#0F172A' }}>{item.label}</span>
+                  <Icon size={18} style={{ color: 'var(--oq-accent)' }} />
+                  <span style={{ fontWeight: 600, color: 'var(--oq-text)' }}>{item.label}</span>
                 </div>
-                <ChevronRight size={16} color="#94A3B8" />
-              </div>
+                <ChevronRight size={16} style={{ color: 'var(--oq-text-3)' }} />
+              </Card>
             )
           })}
-          <div style={{
-            background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 8,
-            padding: '12px 16px', fontSize: 12, color: '#92400E', marginTop: 16,
-          }}>
+          <Card style={{ background: 'var(--oq-warning-soft)', borderColor: 'rgba(251,191,36,0.30)', borderRadius: 8, padding: '12px 16px', fontSize: '0.75rem', color: 'var(--oq-warning)', marginTop: 16 }}>
             Monetisation accounting is available but real payouts require additional
             verification, fraud prevention, tax and legal review.
-          </div>
+          </Card>
         </div>
       )}
 
-      {/* Install wizard overlay */}
       {installing && (
         <InstallWizard
           asset={installing}
@@ -556,6 +415,22 @@ export default function MarketplacePage() {
           onClose={() => { setInstalling(null); if (tab === 'installed') fetchInstallations() }}
         />
       )}
+
+      <Modal open={!!detail} onClose={() => setDetail(null)} title={detail ? <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>{detail.name}</h3> : null}>
+        {detail && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.875rem', color: 'var(--oq-text-2)' }}>
+            <div>v{detail.version} · {detail.install_count || 0} installs</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <TrustBadge status={detail.security?.trust_status || 'PENDING_REVIEW'} />
+              <LicenceBadge licence={detail.licence} />
+            </div>
+            <div style={{ lineHeight: 1.6 }}>{detail.description || 'No description provided.'}</div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+              <Button variant="primary" icon={Download} onClick={() => { setDetail(null); handleInstall(detail) }}>Install</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

@@ -39,7 +39,7 @@ export default function LivePricing() {
  params.set('limit','100')
 
  const [pRes, sRes, hRes] = await Promise.all([
- fetch(`${API}/api/v1/pricing?${params}`),
+ fetch(`${API}/api/v1/pricing/?${params}`),
  fetch(`${API}/api/v1/pricing/summary`),
  fetch(`${API}/api/v1/pricing/providers`),
  ])

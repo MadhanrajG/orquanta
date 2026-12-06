@@ -124,9 +124,6 @@ class CloudflareAdapter(ProviderAdapter):
             org_id=org_id,
             provider_id=self.provider_id,
             secret=api_token,
-            created_at="",
-            last_validated=None,
-            is_valid=None,
         )
 
     def validate_credentials(self, credentials: ResolvedCredentials) -> bool:

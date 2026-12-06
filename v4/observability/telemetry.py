@@ -58,6 +58,14 @@ try:
 except ImportError:
     pass
 
+# OTLP metrics exporter (optional, separate package).
+_OTLP_METRICS_AVAILABLE = False
+try:
+    from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
+    _OTLP_METRICS_AVAILABLE = True
+except ImportError:
+    pass
+
 # ── FastAPI auto-instrumentation (optional) ───────────────────────────────────
 _FASTAPI_INSTR_AVAILABLE = False
 try:
@@ -151,7 +159,15 @@ def setup_telemetry(app: Any = None) -> None:
 
         # ── Meter provider ──────────────────────────────────────────────────
         metric_readers = []
-        if OTEL_CONSOLE_EXPORT:
+        if _OTLP_METRICS_AVAILABLE and OTLP_ENDPOINT:
+            metric_readers.append(
+                PeriodicExportingMetricReader(
+                    OTLPMetricExporter(endpoint=OTLP_ENDPOINT, insecure=True),
+                    export_interval_millis=60_000,
+                )
+            )
+            logger.info(f"[Telemetry] OTLP metric export → {OTLP_ENDPOINT}")
+        elif OTEL_CONSOLE_EXPORT:
             metric_readers.append(
                 PeriodicExportingMetricReader(
                     ConsoleMetricExporter(), export_interval_millis=60_000

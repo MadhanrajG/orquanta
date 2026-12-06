@@ -174,7 +174,15 @@ async def reconcile_deployments(terminate: Optional[bool] = None) -> dict[str, A
 def run_startup_reconcile() -> dict[str, Any]:
     """Synchronous entry point for startup (safe when no event loop is running)."""
     try:
-        return asyncio.run(reconcile_deployments())
+        result = asyncio.run(reconcile_deployments())
+        # Advance real deployments toward readiness (opt-in; no outbound calls
+        # unless DEPLOY_PROVISION_ENABLED=true and a probe is wired).
+        try:
+            from .deployment_provisioner import run_provisioning_pass
+            result["provisioning"] = asyncio.run(run_provisioning_pass())
+        except Exception as exc:  # noqa: BLE001
+            logger.info("[deploy-reconciler] provisioning pass skipped: %s", exc)
+        return result
     except RuntimeError:
         # An event loop is already running in this thread — schedule instead.
         loop = asyncio.get_event_loop()

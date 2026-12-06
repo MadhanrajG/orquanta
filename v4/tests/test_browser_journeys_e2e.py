@@ -18,6 +18,7 @@ Skips cleanly if `playwright` is not installed (e.g. minimal Python CI images) o
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -54,6 +55,24 @@ def _wait_health(base_url: str, proc: subprocess.Popen, timeout_s: float = 45.0)
             last_err = str(exc)
         time.sleep(0.3)
     raise RuntimeError(f"Live server failed health check at {base_url}: {last_err}")
+
+
+def _dismiss_consent(page) -> None:
+    """Dismiss the GDPR consent dialog if present so it does not block clicks.
+
+    A real user must interact with this banner; the E2E journeys do the same.
+    """
+    try:
+        dialog = page.locator('[role="dialog"][aria-label="Your privacy choices"]')
+        if dialog.count() > 0 and dialog.first.is_visible():
+            btn = dialog.get_by_role(
+                "button", name=re.compile(r"accept|allow all|agree|save|reject all|essential only", re.I)
+            )
+            if btn.count() > 0:
+                btn.first.click()
+                page.wait_for_timeout(300)
+    except Exception:
+        pass
 
 
 @pytest.fixture(scope="module")
@@ -136,6 +155,14 @@ def test_real_browser_journeys_a_through_f(live_browser_server: str):
             pytest.skip(f"Chromium unavailable in this environment: {exc}")
 
         context = browser.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True)
+        # Seed returning-user state so the onboarding and consent overlays do not
+        # block the journeys (a real returning user has already dismissed them).
+        context.add_init_script(
+            "try{localStorage.setItem('orq_onboarded','1');"
+            "localStorage.setItem('orquanta_consent',JSON.stringify("
+            "{necessary:true,functional:false,analytics:false,marketing:false,"
+            "updatedAt:new Date().toISOString()}));}catch(e){}"
+        )
         page = context.new_page()
         page.set_default_timeout(15000)
         console_errs: list[str] = []
@@ -151,7 +178,8 @@ def test_real_browser_journeys_a_through_f(live_browser_server: str):
         )
 
         # ── Journey A: Register -> Login -> API Key create & revoke ───────────
-        page.goto(f"{base}/app", wait_until="networkidle")
+        page.goto(f"{base}/app/login", wait_until="networkidle")
+        _dismiss_consent(page)
         page.get_by_role("button", name="Create an account").click()
         page.fill("#reg-name", "Playwright CTO")
         page.fill("#auth-email", email)
@@ -164,11 +192,14 @@ def test_real_browser_journeys_a_through_f(live_browser_server: str):
             raise AssertionError(f"Login/Register failed: alert={alert} http={http_4xx_5xx} console={console_errs} pageerrors={page_errors} url={page.url}") from exc
 
         # Verify onboarding modal if shown can be dismissed safely cleanly
-        for btn_name in ("Skip setup", "Skip", "Get Started", "Close"):
+        for btn_name in ("Skip for now", "Skip setup", "Skip", "Get Started", "Close", "Accept"):
             btn = page.get_by_role("button", name=btn_name)
             if btn.count() > 0 and btn.first.is_visible():
                 btn.first.click()
+                page.wait_for_timeout(200)
                 break
+        else:
+            page.keyboard.press("Escape")
 
         page.goto(f"{base}/app/api-keys", wait_until="networkidle")
         page.fill("#key-name", "pw-ci-key")

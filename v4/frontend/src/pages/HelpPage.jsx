@@ -3,6 +3,8 @@ import { motion } from 'framer-motion'
 import { X, BookOpen, MessageCircle, Zap, Shield, Code2, ExternalLink,
          Search, ChevronRight, HelpCircle, Mail, Globe, FileText,
          Brain, Cpu, DollarSign, BarChart2, Layers, Wand2 } from 'lucide-react'
+import { API, apiFetch } from '../api'
+import { useAuth } from '../App'
 
 const FAQS = [
     {
@@ -111,8 +113,37 @@ const FEATURE_CARDS = [
 ]
 
 export default function HelpPage() {
+    const { token } = useAuth()
     const [search, setSearch] = useState('')
     const [openIdx, setOpenIdx] = useState({})
+    const [subject, setSubject] = useState('')
+    const [message, setMessage] = useState('')
+    const [sending, setSending] = useState(false)
+    const [ticket, setTicket] = useState(null)
+    const [error, setError] = useState('')
+
+    const submitTicket = async (e) => {
+        e.preventDefault()
+        setError(''); setTicket(null)
+        if (!token) { setError('Please sign in to contact support.'); return }
+        setSending(true)
+        try {
+            const res = await apiFetch('/api/v1/support/tickets', token, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ subject, message, priority: 'normal' }),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (res.status === 401) { setError('Please sign in to contact support.'); return }
+            if (!res.ok) { setError(data.detail || `Failed to send (${res.status}). Please try again.`); return }
+            setTicket(data.ticket_id)
+            setSubject(''); setMessage('')
+        } catch (err) {
+            setError(err?.detail || err?.message || 'Failed to send. Please try again.')
+        } finally {
+            setSending(false)
+        }
+    }
 
     const filtered = FAQS.map(section => ({
         ...section,
@@ -237,22 +268,49 @@ export default function HelpPage() {
             </div>
 
             {/* Contact Support */}
-            <div className="glass-card p-6 text-center"
+            <div className="glass-card p-6"
                 style={{ background: 'linear-gradient(135deg, rgba(0,145,255,0.05), rgba(123,47,255,0.05))', border: '1px solid rgba(0,145,255,0.1)' }}>
-                <MessageCircle size={24} className="mx-auto mb-3" style={{ color: '#0091FF' }} />
-                <h3 className="text-slate-100 font-semibold mb-1">Still need help?</h3>
-                <p className="text-slate-500 text-sm mb-4">Our team is available Mon""Fri, 9am""6pm IST</p>
-                <div className="flex items-center justify-center gap-3 flex-wrap">
-                    <a href="mailto:support@orquanta.com"
-                        className="btn-primary text-sm flex items-center gap-2"
-                        style={{ background: 'linear-gradient(135deg,#0091FF,#7B2FFF)' }}>
-                        <Mail size={13} /> Email Support
-                    </a>
-                    <a href="https://discord.gg/orquanta" target="_blank" rel="noopener noreferrer"
-                        className="btn-ghost text-sm flex items-center gap-2">
-                        <MessageCircle size={13} /> Discord
-                    </a>
+                <div className="text-center mb-4">
+                    <MessageCircle size={24} className="mx-auto mb-3" style={{ color: '#0091FF' }} />
+                    <h3 className="text-slate-100 font-semibold mb-1">Still need help?</h3>
+                    <p className="text-slate-500 text-sm">Open a support ticket and our team will respond by email.</p>
                 </div>
+                {ticket ? (
+                    <div className="text-center">
+                        <p className="text-emerald-400 text-sm mb-1">Ticket {ticket} created.</p>
+                        <p className="text-slate-500 text-xs">We'll reply to your account email. Reference {ticket}.</p>
+                        <button className="btn-secondary text-xs mt-3" onClick={() => setTicket(null)}>Open another</button>
+                    </div>
+                ) : (
+                    <form onSubmit={submitTicket} className="space-y-3 max-w-lg mx-auto">
+                        <input
+                            type="text" value={subject} onChange={e => setSubject(e.target.value)}
+                            placeholder="Subject" required minLength={3} maxLength={200}
+                            className="w-full px-3 py-2 rounded-xl text-sm text-slate-100"
+                            style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', outline: 'none' }}
+                        />
+                        <textarea
+                            value={message} onChange={e => setMessage(e.target.value)}
+                            placeholder="Describe your issue (min 10 characters)" required minLength={10} maxLength={5000} rows={4}
+                            className="w-full px-3 py-2 rounded-xl text-sm text-slate-100"
+                            style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', outline: 'none' }}
+                        />
+                        {error && <p className="text-rose-400 text-xs">{error}</p>}
+                        <div className="flex items-center justify-center gap-3 flex-wrap">
+                            <button type="submit" disabled={sending}
+                                className="btn-primary text-sm flex items-center gap-2"
+                                style={{ background: 'linear-gradient(135deg,#0091FF,#7B2FFF)' }}>
+                                <Mail size={13} /> {sending ? 'Sending...' : 'Send to Support'}
+                            </button>
+                            <a href="mailto:support@orquanta.com" className="btn-ghost text-sm flex items-center gap-2">
+                                <Mail size={13} /> Email
+                            </a>
+                            <a href="https://discord.gg/orquanta" target="_blank" rel="noopener noreferrer" className="btn-ghost text-sm flex items-center gap-2">
+                                <MessageCircle size={13} /> Discord
+                            </a>
+                        </div>
+                    </form>
+                )}
             </div>
         </motion.div>
     )
