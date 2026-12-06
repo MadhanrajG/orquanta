@@ -4,12 +4,18 @@ import { User, Key, Bell, Shield, Save, Eye, EyeOff, Copy, RefreshCw, CheckCircl
 import { useAuth } from '../App.jsx'
 import { deviceNotificationsSupported, deviceNotificationPermission, deviceNotificationsOptedIn, requestDeviceNotifications, disableDeviceNotifications } from '../lib/notify.js'
 import { useI18n } from '../i18n/index.jsx'
+import { CURRENCIES, currencyForLocale, formatPrice, convertFromUsd } from '../lib/currency.js'
 
 const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
 
 export default function ProfilePage() {
     const { user, token } = useAuth()
     const { locale, locales, setLocale } = useI18n()
+    const [currency, setCurrencyState] = useState(() => {
+        try { const s = localStorage.getItem('orquanta_currency'); if (s && CURRENCIES.includes(s)) return s } catch {}
+        return currencyForLocale(locale)
+    })
+    const setCurrency = (c) => { setCurrencyState(c); try { localStorage.setItem('orquanta_currency', c) } catch {} }
     const [tab, setTab] = useState('profile')
     const [saving, setSaving] = useState(false)
     const [saved, setSaved] = useState(false)
@@ -804,6 +810,23 @@ export default function ProfilePage() {
                             </button>
                         ))}
                     </div>
+                    <div className="flex items-center gap-2 pt-1">
+                        <span className="text-xs text-slate-400">Currency</span>
+                        {CURRENCIES.map((c) => (
+                            <button
+                                key={c}
+                                type="button"
+                                onClick={() => setCurrency(c)}
+                                className={c === currency ? 'btn-primary text-xs' : 'btn-secondary text-xs'}
+                                aria-pressed={c === currency}
+                            >
+                                {c}
+                            </button>
+                        ))}
+                    </div>
+                    <p className="text-xs text-slate-500 pt-1">
+                        Indicative: $1.00 ≈ {formatPrice(1, locale, currency)} · 1 USD = {convertFromUsd(1, currency).toFixed(4)} {currency}. Rates are indicative, not live.
+                    </p>
                 </div>
             )}
         </motion.div>
