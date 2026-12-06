@@ -30,7 +30,9 @@
 - HIGH: 4 adapters threw `TypeError` in `resolve_credentials` (invalid dataclass kwargs), breaking platform-key inference. Fixed.
 - HIGH: `GpuCloudPage.stopDeployment` ignored `res.ok` (failed stop looked successful). Fixed to surface errors.
 - HIGH: Dashboard WebSocket never reconnected after drop. Fixed with 3s backoff.
+- HIGH (security): cross-tenant leak on model deployments — list/get/delete exposed other orgs' deployments. Now tenant-scoped + 404 on mismatch; verified by integration test.
 - (Prior) SPA fallback serving index.html for API paths — fixed earlier (`e01a5cc`), re-verified.
+- Test infra: real browser E2E journeys A–F now pass (consent/onboarding handled via returning-user state).
 
 ## 5. Test results
 - Frontend: 36/36 (`npm test`); production build clean.
@@ -42,7 +44,7 @@
 ## 6. Remaining implementation gaps (internal, NOT DONE)
 - Model-deploy readiness is STUB: real deployments never start vLLM/SGLang and stay `provisioning`; `instance_id` not persisted (deployment_reconciler skips them). — NOT IMPLEMENTED.
 - Deployment DELETE does not terminate the backing GPU (orphan billing risk). — NOT IMPLEMENTED.
-- Cross-tenant read scoping gaps: `deployment_store.get/load_all`, `persistence.py` jobs list, some `job_db` lookups lack org filter. — NOT IMPLEMENTED (security).
+- Cross-tenant read scoping gaps: `deployment_store.get/load_all`, `persistence.py` jobs list, some `job_db` lookups lack org filter. — PARTIAL: model-deploy API list/get/delete now tenant-isolated (LOCALLY VERIFIED); `load_all_jobs`/`load_all` are startup-restore/reconciler system paths (not user-facing); `job_db` org-less id/lease fallbacks remain.
 - Per-tenant budget gate uses a global static value, not real remaining quota. — PARTIAL.
 - Benchmark router reads wrong store/fields; live endpoints never benchmarked. — NOT IMPLEMENTED.
 - Frontend polish: `alert()`-only emergency stop / TrustCentre errors; AgentMonitor swallows fetch errors; `/forgot-password` link unrouted. — NOT IMPLEMENTED.
