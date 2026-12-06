@@ -1750,10 +1750,12 @@ if os.path.isdir(_DIST_DIR):
 
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)
-    async def serve_react_app(_path: str = ""):
+    async def serve_react_app(path: str = ""):
         """Serve the React SPA - index.html handles all client-side routes."""
-        # Don't serve React for API routes
-        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+        # Don't serve React for API routes. Match on the first path segment so
+        # API/auth/ws requests can never fall through to index.html.
+        _seg = (path or "").lstrip("/").split("/", 1)[0]
+        if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
         return FileResponse(os.path.join(_DIST_DIR, "index.html"))
@@ -1761,9 +1763,10 @@ else:
     # Frontend not built - tell developers clearly
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)
-    async def react_not_built(_path: str = ""):
+    async def react_not_built(path: str = ""):
         # Don't serve React for API routes
-        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+        _seg = (path or "").lstrip("/").split("/", 1)[0]
+        if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
         return HTMLResponse(
