@@ -3,11 +3,13 @@ import { motion } from 'framer-motion'
 import { User, Key, Bell, Shield, Save, Eye, EyeOff, Copy, RefreshCw, CheckCircle, Plus, Trash2, Globe, Zap, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import { useAuth } from '../App.jsx'
 import { deviceNotificationsSupported, deviceNotificationPermission, deviceNotificationsOptedIn, requestDeviceNotifications, disableDeviceNotifications } from '../lib/notify.js'
+import { useI18n } from '../i18n/index.jsx'
 
 const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
 
 export default function ProfilePage() {
     const { user, token } = useAuth()
+    const { locale, locales, setLocale } = useI18n()
     const [tab, setTab] = useState('profile')
     const [saving, setSaving] = useState(false)
     const [saved, setSaved] = useState(false)
@@ -776,6 +778,32 @@ export default function ProfilePage() {
                             <Bell size={14} /> Enable device notifications
                         </button>
                     )}
+                </div>
+            )}
+
+            {/* Language & Region (i18n) */}
+            {tab === 'notifications' && (
+                <div className="glass-card p-6 space-y-3 mt-5">
+                    <h3 className="text-slate-100 font-semibold flex items-center gap-2">
+                        <Globe size={16} className="text-indigo-400" /> Language &amp; Region
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                        Choose the interface language. Prices are shown in your region's currency using the
+                        locale's number formatting.
+                    </p>
+                    <div className="flex items-center gap-2">
+                        {locales.map((l) => (
+                            <button
+                                key={l}
+                                type="button"
+                                onClick={() => setLocale(l)}
+                                className={l === locale ? 'btn-primary text-xs' : 'btn-secondary text-xs'}
+                                aria-pressed={l === locale}
+                            >
+                                {l === 'en' ? 'English' : l === 'es' ? 'Español' : l}
+                            </button>
+                        ))}
+                    </div>
                 </div>
             )}
         </motion.div>

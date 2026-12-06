@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { WifiOff, RefreshCw, CloudOff } from 'lucide-react'
+import { useI18n } from '../i18n/index.jsx'
 
 const BASE = import.meta.env.BASE_URL || '/'
 
 export default function PwaLayer() {
+  const { t } = useI18n()
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false)
   const [updateReady, setUpdateReady] = useState(false)
 
@@ -77,7 +79,7 @@ export default function PwaLayer() {
           }}
         >
           <WifiOff size={15} />
-          <span>You are offline. Showing the last loaded screen — actions require a connection and will not be sent until you reconnect.</span>
+          <span>{t('pwa.offline')}</span>
         </div>
       )}
       {updateReady && (
@@ -94,13 +96,13 @@ export default function PwaLayer() {
           }}
         >
           <CloudOff size={16} style={{ color: 'var(--oq-accent, #8B7CF6)', flexShrink: 0 }} />
-          <span style={{ flex: 1 }}>A new version of OrQuanta is available.</span>
+          <span style={{ flex: 1 }}>{t('pwa.updateAvailable')}</span>
           <button
             onClick={applyUpdate}
             className="oq-btn oq-btn-primary oq-btn-sm"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
-            <RefreshCw size={13} /> Reload
+            <RefreshCw size={13} /> {t('pwa.reload')}
           </button>
         </div>
       )}
