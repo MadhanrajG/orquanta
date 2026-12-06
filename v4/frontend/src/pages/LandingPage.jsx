@@ -4,7 +4,7 @@ import {
     Cpu, Zap, Shield, BarChart2, Globe, Layers,
     ArrowRight, CheckCircle, ChevronRight, Terminal,
     Brain, Cloud, DollarSign, Lock, Users, Rocket,
-    GitBranch, Eye, ExternalLink, Menu, X
+    GitBranch, Eye, ExternalLink, Menu, X, Crown
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 

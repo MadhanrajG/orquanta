@@ -299,16 +299,18 @@ export default function Dashboard() {
                     <Area type="monotone" dataKey="runningInstances" name="Running GPUs" stroke="var(--oq-success)" fillOpacity={0.15} fill="var(--oq-success)" />
                   </AreaChart>
                 </ResponsiveContainer>
-                {/* Accessible tabular alternative for the chart */}
-                <table className="oq-sr-only" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
-                  <caption>Active jobs and running GPUs over the current session</caption>
-                  <thead><tr><th scope="col">Time</th><th scope="col">Active Jobs</th><th scope="col">Running GPUs</th></tr></thead>
-                  <tbody>
-                    {telemetryHistory.map((p, i) => (
-                      <tr key={i}><td>{p.time}</td><td>{p.activeJobs}</td><td>{p.runningInstances}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
+                {/* Accessible tabular alternative for the chart (wrapped so the wide table is clipped and never widens the page) */}
+                <div style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>
+                  <table>
+                    <caption>Active jobs and running GPUs over the current session</caption>
+                    <thead><tr><th scope="col">Time</th><th scope="col">Active Jobs</th><th scope="col">Running GPUs</th></tr></thead>
+                    <tbody>
+                      {telemetryHistory.map((p, i) => (
+                        <tr key={i}><td>{p.time}</td><td>{p.activeJobs}</td><td>{p.runningInstances}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </>
             )}
           </div>

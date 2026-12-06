@@ -176,8 +176,8 @@ function AuthProvider({ children }) {
         setToken(null); setUser(null)
         localStorage.removeItem('orquanta_token')
         localStorage.removeItem('orquanta_user')
-        // Navigate to landing page
-        window.location.href = '/'
+        // Navigate to landing page (respect the /app/ deployment base path)
+        window.location.href = import.meta.env.BASE_URL || '/'
     }
 
     useEffect(() => {
@@ -552,7 +552,7 @@ export default function App() {
                             </PublicLayout>
                         } />
                         {/* Protected routes - auth required (AppLayout renders the full route table) */}
-                        <Route element={<ProtectedRoutes />} />
+                        <Route path="*" element={<ProtectedRoutes />} />
                     </Routes>
                 </BrowserRouter>
             </AuthProvider>
