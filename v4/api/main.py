@@ -35,6 +35,7 @@ from .routers.nemoclaw import router as nemoclaw_router
 from .routers.uix import router as uix_router
 from .routers.oauth import router as oauth_router
 from .routers.oidc_sso import router as oidc_sso_router
+from .routers.privacy import router as privacy_router
 from .routers.api_keys import router as api_keys_router
 from .routers.byok import router as byok_router
 from .routers.rag import router as rag_router
@@ -1586,6 +1587,7 @@ app.include_router(uix_router)      # /api/v1/uix -- UIXAgent autonomous UI/UX d
 app.include_router(oauth_router)    # /auth/google + /auth/github -- OAuth2 SSO
 app.include_router(oidc_sso_router) # /auth/oidc/* -- enterprise OIDC SSO (PKCE)
 app.include_router(api_keys_router) # /api/v1/api-keys -- programmatic access keys
+app.include_router(privacy_router)  # /api/v1/privacy -- GDPR data-subject rights
 app.include_router(byok_router)     # /api/v1/byok -- customer-owned provider credentials (BYOK)
 app.include_router(rag_router)      # /api/v1/rag -- document ingestion + RAG Q&A (Phase 6)
 # ── Phase 3: Inference Platform ──────────────────────────────────────────────
