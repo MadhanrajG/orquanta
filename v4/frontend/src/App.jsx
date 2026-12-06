@@ -460,6 +460,7 @@ function AppLayout() {
 
     return (
         <div className={`oq-app ${isDark ? 'dark' : ''}`}>
+            <a href="#oq-main-content" className="oq-skip-link">Skip to main content</a>
             <DarkSidebar mobileOpen={mobileOpen} onNavigate={() => setMobileOpen(false)} />
             {mobileOpen && (
                 <div className="oq-scrim" onClick={() => setMobileOpen(false)} />
@@ -467,7 +468,7 @@ function AppLayout() {
 
             <div className="oq-shell-main">
                 <Topbar onMenuClick={() => setMobileOpen(true)} />
-                <main className={`oq-main ${isDark ? 'oq-main-dark' : 'oq-main-light'}`}>
+                <main id="oq-main-content" tabIndex={-1} className={`oq-main ${isDark ? 'oq-main-dark' : 'oq-main-light'}`}>
                     <ErrorBoundary>
                         <Suspense fallback={
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '40vh', gap: 10 }}>

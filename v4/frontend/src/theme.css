@@ -83,6 +83,25 @@
   border-radius: 6px;
 }
 
+/* ---- Skip link (visible only on keyboard focus) -------------------------- */
+.oq-skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 200;
+  padding: 8px 14px;
+  background: var(--oq-accent);
+  color: #0A0B0F;
+  font-weight: 600;
+  font-size: 13px;
+  border-radius: 8px;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.oq-skip-link:focus {
+  top: 12px;
+}
+
 /* ---- Typography helpers -------------------------------------------------- */
 .oq-display { font-family: 'Space Grotesk', 'Inter', sans-serif; letter-spacing: -0.02em; }
 .oq-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
