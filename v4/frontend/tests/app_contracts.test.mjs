@@ -131,3 +131,14 @@ test('DeploymentWizard uses real APIs and never fakes success', () => {
   // No hardcoded "success" that bypasses backend status
   assert.doesNotMatch(src, /deployment (successful|complete)!/i)
 })
+
+test('ObservabilityCentre labels data quality honestly and uses real APIs', () => {
+  const src = fs.readFileSync(path.join(PAGES_DIR, 'ObservabilityCentrePage.jsx'), 'utf8')
+  assert.match(src, /function DataQualityBadge/)
+  assert.match(src, /function DisclaimerBox/)
+  assert.match(src, /\/api\/v1\/observability\//)
+  // Honest labels present
+  for (const label of ['isReal', 'isHeuristic', 'isEstimated', 'isDemo']) {
+    assert.ok(src.includes(label), `DataQualityBadge must support ${label}`)
+  }
+})
