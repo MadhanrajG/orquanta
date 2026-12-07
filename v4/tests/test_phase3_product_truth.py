@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import urllib.request
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -158,11 +159,19 @@ def test_python_sdk_uses_canonical_routes_and_configurable_base_url(monkeypatch)
 
 
 def test_canonical_public_and_console_routes(client):
-    for route in ("/", "/app/", "/app/login", "/app/dashboard", "/docs"):
-        r = client.get(route)
-        assert r.status_code == 200, f"Expected 200 for {route}, got {r.status_code}"
-        assert "text/html" in r.headers.get("content-type", "")
+    docs = client.get("/docs")
+    assert docs.status_code == 200, f"Expected 200 for /docs, got {docs.status_code}"
+    assert "text/html" in docs.headers.get("content-type", "")
 
     h = client.get("/api/health")
     assert h.status_code == 200
     assert "application/json" in h.headers.get("content-type", "")
+
+    dist_index = Path(__file__).resolve().parents[2] / "v4" / "frontend" / "dist" / "index.html"
+    if not dist_index.is_file():
+        pytest.skip("frontend dist not built; SPA route check requires v4/frontend/dist/index.html")
+
+    for route in ("/", "/app/", "/app/login", "/app/dashboard"):
+        r = client.get(route)
+        assert r.status_code == 200, f"Expected 200 for {route}, got {r.status_code}"
+        assert "text/html" in r.headers.get("content-type", "")

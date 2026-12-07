@@ -5,7 +5,7 @@ Adds:
 2. Append-only, idempotent metering_ledger table for GPU compute, inference tokens,
    agent executions, storage, and API usage metering with unique per-org idempotency_key.
 
-Revision ID: 014_metering_ledger_and_wizard_org
+Revision ID: 014_metering_ledger_org
 Revises: 013_job_idem_composite
 """
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "014_metering_ledger_and_wizard_org"
+revision: str = "014_metering_ledger_org"
 down_revision: Union[str, None] = "013_job_idem_composite"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

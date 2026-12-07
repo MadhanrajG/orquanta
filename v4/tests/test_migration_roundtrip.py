@@ -19,7 +19,7 @@ from alembic.script import ScriptDirectory
 from v4.tests.test_helpers import alembic_config
 
 EXPECTED_HEAD = "015_user_email_verification"
-PREV = "014_metering_ledger_and_wizard_org"
+PREV = "014_metering_ledger_org"
 
 
 def _cfg(db_url: str):

@@ -4,7 +4,7 @@ Adds `email_verified` and `email_verified_at` to `users` for transactional
 email confirmation and optional REQUIRE_EMAIL_VERIFICATION enforcement.
 
 Revision ID: 015_user_email_verification
-Revises: 014_metering_ledger_and_wizard_org
+Revises: 014_metering_ledger_org
 """
 from typing import Sequence, Union
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "015_user_email_verification"
-down_revision: Union[str, None] = "014_metering_ledger_and_wizard_org"
+down_revision: Union[str, None] = "014_metering_ledger_org"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
