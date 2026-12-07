@@ -1,7 +1,7 @@
 # ORQUANTA 2.0 — BILLING AND METERING REPORT
 
 **Date:** 2026-12-07  
-**Schema Revision:** `014_metering_ledger_and_wizard_org`  
+**Schema Revision:** `014_metering_ledger_org` (`v4/alembic/versions/014_metering_ledger_and_wizard_org.py`)  
 **Modules Audited:** `v4/database/persistence.py`, `v4/billing/stripe_integration.py`, `v4/api/routers/{billing,usage}.py`, `v4/frontend/src/pages/BillingPage.jsx`
 
 ---
