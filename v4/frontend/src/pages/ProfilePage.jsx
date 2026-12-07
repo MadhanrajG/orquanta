@@ -27,6 +27,9 @@ export default function ProfilePage() {
         full_name: user?.name || user?.email?.split('@')[0] || '',
         email: user?.email || '',
     })
+    const [emailVerified, setEmailVerified] = useState(false)
+    const [verifyMsg, setVerifyMsg] = useState('')
+    const [verifySending, setVerifySending] = useState(false)
     const [passForm, setPassForm] = useState({ current: '', next: '', confirm: '' })
     const [error, setError] = useState('')
 
@@ -86,6 +89,7 @@ export default function ProfilePage() {
                         full_name: data.name || data.full_name || '',
                         email: data.email || '',
                     })
+                    setEmailVerified(Boolean(data.email_verified))
                 }
             })
             .catch(() => {})
@@ -373,8 +377,46 @@ export default function ProfilePage() {
                             {user?.email?.[0]?.toUpperCase() || 'A'}
                         </div>
                         <div>
-                            <p className="text-slate-100 font-semibold">{user?.email || 'admin@orquanta.com'}</p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-slate-100 font-semibold">{user?.email || 'admin@orquanta.com'}</p>
+                                <span style={{
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    padding: '2px 8px',
+                                    borderRadius: 9999,
+                                    background: emailVerified ? 'rgba(21,155,101,0.14)' : 'rgba(245,158,11,0.14)',
+                                    color: emailVerified ? '#159B65' : '#B45309',
+                                }}>
+                                    {emailVerified ? 'Email Verified' : 'Email Unverified'}
+                                </span>
+                            </div>
                             <p className="text-xs text-slate-500 mt-0.5">OrQuanta Member</p>
+                            {!emailVerified && (
+                                <div className="mt-2 flex items-center gap-2 flex-wrap">
+                                    <button
+                                        type="button"
+                                        disabled={verifySending}
+                                        onClick={async () => {
+                                            setVerifySending(true); setVerifyMsg('')
+                                            try {
+                                                const r = await fetch(`${API}/auth/request-verification`, {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ email: profileForm.email || user?.email }),
+                                                })
+                                                const d = await r.json().catch(() => ({}))
+                                                setVerifyMsg(d.message || (r.ok ? 'Verification link sent.' : 'Could not send email.'))
+                                            } catch {
+                                                setVerifyMsg('Network error sending verification link.')
+                                            } finally { setVerifySending(false) }
+                                        }}
+                                        className="btn-ghost text-xs px-2.5 py-1"
+                                    >
+                                        {verifySending ? 'Sending...' : 'Send Verification Email'}
+                                    </button>
+                                    {verifyMsg && <span className="text-xs text-slate-500">{verifyMsg}</span>}
+                                </div>
+                            )}
                         </div>
                     </div>
                     <div>

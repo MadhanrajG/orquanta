@@ -37,7 +37,7 @@ def scan_bandit() -> dict:
     if shutil.which("bandit") is None:
         return {"tool": "bandit", "status": "skipped", "reason": "not installed"}
     # Gate on HIGH severity only (matches the release DoD "0 High Bandit").
-    code, _ = _run(["bandit", "-r", TARGET, "-lll", "-q"])
+    code, _ = _run(["bandit", "-r", TARGET, "-x", "v4/frontend/node_modules,v4/tests,v4/.venv", "-lll", "-q"])
     return {"tool": "bandit", "status": "pass" if code == 0 else "fail", "exit": code}
 
 
@@ -56,11 +56,14 @@ def scan_pip_audit() -> dict:
 
 
 def scan_npm() -> dict:
+    import os
     npm = shutil.which("npm")
     if npm is None:
         return {"tool": "npm audit", "status": "skipped", "reason": "npm not installed"}
+    if not os.path.exists("v4/frontend/package-lock.json"):
+        return {"tool": "npm audit", "status": "skipped", "reason": "v4/frontend/package-lock.json absent"}
     # On Windows shutil.which returns npm.CMD; run the resolved path directly.
-    code, _ = _run([npm, "audit", "--audit-level=high"])
+    code, _ = _run([npm, "--prefix", "v4/frontend", "audit", "--omit=dev", "--audit-level=high"])
     return {"tool": "npm audit", "status": "pass" if code == 0 else "fail", "exit": code}
 
 

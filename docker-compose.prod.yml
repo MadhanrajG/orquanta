@@ -29,6 +29,7 @@ services:
       - ENV=production
       - RUN_MIGRATIONS=true
       - ORQUANTA_LOCAL_IN_MEMORY_REVOCATION=false
+      - ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK=false
       - CELERY_ENABLED=true
       - REQUIRE_DURABLE_QUEUE=true
       - ANONYMIZED_TELEMETRY=False
@@ -117,6 +118,7 @@ services:
       - RUN_MIGRATIONS=false
       - CELERY_ENABLED=true
       - REQUIRE_DURABLE_QUEUE=true
+      - ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK=false
       - ANONYMIZED_TELEMETRY=False
       - DATABASE_URL=postgresql+asyncpg://orquanta:${POSTGRES_PASSWORD}@postgres:5432/orquanta
       - REDIS_URL=redis://redis:6379/0
@@ -139,6 +141,7 @@ services:
       - RUN_MIGRATIONS=false
       - CELERY_ENABLED=true
       - REQUIRE_DURABLE_QUEUE=true
+      - ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK=false
       - ANONYMIZED_TELEMETRY=False
       - DATABASE_URL=postgresql+asyncpg://orquanta:${POSTGRES_PASSWORD}@postgres:5432/orquanta
       - REDIS_URL=redis://redis:6379/0

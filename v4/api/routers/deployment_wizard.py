@@ -45,6 +45,7 @@ WIZARD_STEPS = ["model", "engine", "provider", "review", "deploy"]
 class WizardSession:
     session_id: str
     user_id: str
+    organization_id: str = ""
     step: int = 1               # 1-based; 5 = deploy
     status: str = "active"      # active | completed | cancelled | expired
     # Step data
@@ -148,6 +149,9 @@ def _get_session(session_id: str, current_user: Dict) -> WizardSession:
         raise HTTPException(status_code=404, detail="Wizard session not found")
     if sess.user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Access denied: session belongs to another user")
+    sess_org = getattr(sess, "organization_id", "") or ""
+    if sess_org and sess_org != current_user["tenant_id"]:
+        raise HTTPException(status_code=403, detail="Access denied: session belongs to another organization")
     if sess.is_expired():
         sess.status = "expired"
         sess.touch()
@@ -174,7 +178,11 @@ def _require_step(sess: WizardSession, required_step: int):
 @wizard_router.post("/sessions", status_code=201)
 def create_session(current_user: Dict = Depends(_get_current_user)):
     sid = str(uuid.uuid4())
-    sess = WizardSession(session_id=sid, user_id=current_user["user_id"])
+    sess = WizardSession(
+        session_id=sid,
+        user_id=current_user["user_id"],
+        organization_id=current_user["tenant_id"],
+    )
     _persist_session(sess)
     return sess.to_dict()
 

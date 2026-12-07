@@ -73,9 +73,9 @@ def _get_alembic_version(conn) -> str | None:
 EXPECTED_TABLES = [
     "alembic_version", "api_keys", "audit_log", "billing_subscriptions",
     "cost_records", "free_notebooks", "goals", "instances", "job_events",
-    "jobs", "organizations", "outbox_events", "schedules", "schedule_runs",
-    "spot_price_history", "stripe_webhook_events", "users", "webhooks",
-    "webhook_deliveries", "wizard_sessions",
+    "jobs", "metering_ledger", "organizations", "outbox_events", "schedules",
+    "schedule_runs", "spot_price_history", "stripe_webhook_events", "users",
+    "webhooks", "webhook_deliveries", "wizard_sessions",
 ]
 
 EXPECTED_JOBS_COLUMNS = {
@@ -105,6 +105,9 @@ EXPECTED_INDEXES = [
     "ix_schedules_user_id", "ix_schedules_organization_id",
     "ix_schedule_runs_schedule_id",
     "ix_wizard_sessions_user_id",
+    "ix_wizard_sessions_org_id",
+    "ix_metering_ledger_org_idem",
+    "ix_metering_ledger_org_created",
     "ix_billing_subscriptions_customer_id",
     "ix_stripe_webhook_events_org_id",
     "ix_free_notebooks_user_id", "ix_free_notebooks_org_id",

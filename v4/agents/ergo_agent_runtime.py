@@ -449,8 +449,10 @@ class ErgoAgentRuntime:
             workspace_root=workspace_root,
         )
 
-        from ..inference.gateway import USE_REAL_INFERENCE
-        use_llm = inference_fn is not None or (USE_REAL_INFERENCE and self._has_ergo_credentials(model_id, user_id, organization_id))
+        from ..inference.gateway import _is_real_inference_enabled
+        use_llm = inference_fn is not None or (
+            _is_real_inference_enabled() and self._has_ergo_credentials(model_id, user_id, organization_id)
+        )
 
         if not use_llm:
             if not allow_offline_fallback:
@@ -663,6 +665,23 @@ class ErgoAgentRuntime:
                     "completed",
                     cost_impact=rec.usage["cost_usd"],
                 )
+                try:
+                    from ..database.persistence import record_metering_event
+                    record_metering_event(
+                        organization_id=rec.organization_id,
+                        user_id=rec.user_id,
+                        idempotency_key=f"agent:{rec.execution_id}:exec",
+                        resource_type="agent_execution",
+                        resource_id=rec.execution_id,
+                        provider="ergo_runtime",
+                        quantity=float(rec.usage.get("total_tokens") or rec._step_counter or 1),
+                        unit="tokens" if rec.usage.get("total_tokens") else "steps",
+                        provider_cost_usd=float(rec.usage.get("cost_usd") or 0.0),
+                        customer_cost_usd=float(rec.usage.get("cost_usd") or 0.0),
+                        metadata={"agent_id": profile.agent_id, "model_id": rec.model_id},
+                    )
+                except Exception:
+                    pass
                 return
 
             # Execute requested tool calls sequentially within this turn

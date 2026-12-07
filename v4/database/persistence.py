@@ -119,11 +119,12 @@ def upsert_job(job: dict[str, Any]) -> None:
     ph = _ph()
     sql = f"""
         INSERT INTO jobs
-            (id, user_id, intent, gpu_type, gpu_count, provider, region,
+            (id, organization_id, user_id, intent, gpu_type, gpu_count, provider, region,
              instance_id, status, script, exit_code, cost_incurred_usd, hourly_rate_usd,
              priority_score, artifacts, metadata, created_at, started_at, completed_at, duration_seconds)
-        VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})
+        VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})
         ON CONFLICT (id) DO UPDATE SET
+            organization_id    = excluded.organization_id,
             user_id            = excluded.user_id,
             intent             = excluded.intent,
             gpu_type           = excluded.gpu_type,
@@ -145,6 +146,7 @@ def upsert_job(job: dict[str, Any]) -> None:
     """
     params = (
         job.get("job_id", job.get("id", "")),
+        job.get("organization_id", ""),
         job.get("user_id", ""),
         job.get("intent", ""),
         job.get("gpu_type", "H100"),
@@ -612,12 +614,13 @@ def save_wizard_session(sess: dict[str, Any]) -> None:
     gov_json = json.dumps(sess.get("governance_decision")) if sess.get("governance_decision") is not None else None
     _exec_commit(
         f"""INSERT INTO wizard_sessions
-            (session_id, user_id, step, status, model_id, engine, quantisation,
+            (session_id, user_id, organization_id, step, status, model_id, engine, quantisation,
              gpu_model, gpu_count, provider, region, compatibility_result,
              cost_estimate_usd, governance_decision, deployment_id,
              created_at, expires_at, updated_at)
-            VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})
+            VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})
             ON CONFLICT (session_id) DO UPDATE SET
+                organization_id = CASE WHEN excluded.organization_id != '' THEN excluded.organization_id ELSE wizard_sessions.organization_id END,
                 step = excluded.step,
                 status = excluded.status,
                 model_id = excluded.model_id,
@@ -635,6 +638,7 @@ def save_wizard_session(sess: dict[str, Any]) -> None:
         (
             sess["session_id"],
             sess["user_id"],
+            sess.get("organization_id", ""),
             int(sess.get("step", 1)),
             sess.get("status", "active"),
             sess.get("model_id"),
@@ -832,3 +836,177 @@ def list_free_notebook_records(
             ORDER BY created_at DESC LIMIT {ph}""",
         (user_id, safe_limit),
     )
+
+
+# ---------------------------------------------------------------------------
+# Append-Only, Idempotent Usage & Cost Metering Ledger (Migration 014)
+# ---------------------------------------------------------------------------
+
+def record_metering_event(
+    *,
+    organization_id: str,
+    idempotency_key: str,
+    resource_type: str,
+    quantity: float,
+    unit: str,
+    provider_cost_usd: float = 0.0,
+    customer_cost_usd: float = 0.0,
+    user_id: str = "",
+    resource_id: str = "",
+    provider: str = "",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Append an idempotent usage/cost event to metering_ledger.
+
+    Duplicate (organization_id, idempotency_key) inserts are ignored (never
+    double-billed) and return the existing ledger entry.
+    """
+    import uuid
+    from datetime import datetime, timezone
+
+    if not organization_id or not idempotency_key:
+        raise ValueError("organization_id and idempotency_key are required for metering_ledger")
+
+    entry_id = f"mtr-{uuid.uuid4().hex[:16]}"
+    now = datetime.now(timezone.utc).isoformat()
+    meta_json = json.dumps(metadata or {})
+    ph = _ph()
+    conn = _get_db()
+    try:
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(
+                """INSERT INTO metering_ledger
+                   (id, organization_id, user_id, idempotency_key, resource_type,
+                    resource_id, provider, quantity, unit, provider_cost_usd,
+                    customer_cost_usd, metadata, created_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (organization_id, idempotency_key) DO NOTHING
+                   RETURNING *""",
+                (
+                    entry_id, organization_id, user_id, idempotency_key,
+                    resource_type, resource_id, provider, float(quantity), unit,
+                    float(provider_cost_usd), float(customer_cost_usd), meta_json, now,
+                ),
+            )
+            row = cur.fetchone()
+            conn.commit()
+            if row is not None:
+                out = dict(row)
+                out["deduplicated"] = False
+                cur.close()
+                return out
+            cur.execute(
+                "SELECT * FROM metering_ledger WHERE organization_id = %s AND idempotency_key = %s",
+                (organization_id, idempotency_key),
+            )
+            existing = cur.fetchone()
+            cur.close()
+            if existing is not None:
+                out = dict(existing)
+                out["deduplicated"] = True
+                return out
+            return None
+
+        cur = conn.execute(
+            f"""INSERT OR IGNORE INTO metering_ledger
+                (id, organization_id, user_id, idempotency_key, resource_type,
+                 resource_id, provider, quantity, unit, provider_cost_usd,
+                 customer_cost_usd, metadata, created_at)
+                VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})""",
+            (
+                entry_id, organization_id, user_id, idempotency_key,
+                resource_type, resource_id, provider, float(quantity), unit,
+                float(provider_cost_usd), float(customer_cost_usd), meta_json, now,
+            ),
+        )
+        inserted = cur.rowcount > 0
+        conn.commit()
+        existing = conn.execute(
+            f"SELECT * FROM metering_ledger WHERE organization_id = {ph} AND idempotency_key = {ph}",
+            (organization_id, idempotency_key),
+        ).fetchone()
+        if existing is not None:
+            out = dict(existing)
+            out["deduplicated"] = not inserted
+            return out
+        return None
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning(f"[Persistence] record_metering_event failed: {exc}")
+        return None
+    finally:
+        conn.close()
+
+
+def list_metering_events(
+    organization_id: str,
+    resource_type: str | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """List append-only metering events scoped strictly to organization_id."""
+    if not organization_id:
+        return []
+    ph = _ph()
+    safe_limit = max(1, min(int(limit or 200), 1000))
+    if resource_type:
+        return _fetch_all(
+            f"""SELECT * FROM metering_ledger
+                WHERE organization_id = {ph} AND resource_type = {ph}
+                ORDER BY created_at DESC LIMIT {ph}""",
+            (organization_id, resource_type, safe_limit),
+        )
+    return _fetch_all(
+        f"""SELECT * FROM metering_ledger
+            WHERE organization_id = {ph}
+            ORDER BY created_at DESC LIMIT {ph}""",
+        (organization_id, safe_limit),
+    )
+
+
+def get_metering_reconciliation(organization_id: str) -> dict[str, Any]:
+    """Reconcile provider cost vs billed customer charges per resource_type for an org."""
+    if not organization_id:
+        return {"organization_id": "", "by_resource_type": {}, "total_provider_cost_usd": 0.0, "total_customer_cost_usd": 0.0, "margin_usd": 0.0, "event_count": 0}
+    ph = _ph()
+    rows = _fetch_all(
+        f"""SELECT resource_type, unit,
+                   COUNT(*) AS event_count,
+                   COALESCE(SUM(quantity), 0.0) AS total_quantity,
+                   COALESCE(SUM(provider_cost_usd), 0.0) AS total_provider_cost_usd,
+                   COALESCE(SUM(customer_cost_usd), 0.0) AS total_customer_cost_usd
+            FROM metering_ledger
+            WHERE organization_id = {ph}
+            GROUP BY resource_type, unit""",
+        (organization_id,),
+    )
+    by_type: dict[str, Any] = {}
+    tot_prov = 0.0
+    tot_cust = 0.0
+    tot_events = 0
+    for r in rows:
+        prov = float(r.get("total_provider_cost_usd") or 0.0)
+        cust = float(r.get("total_customer_cost_usd") or 0.0)
+        cnt = int(r.get("event_count") or 0)
+        tot_prov += prov
+        tot_cust += cust
+        tot_events += cnt
+        by_type[str(r["resource_type"])] = {
+            "unit": r["unit"],
+            "event_count": cnt,
+            "total_quantity": round(float(r.get("total_quantity") or 0.0), 6),
+            "provider_cost_usd": round(prov, 6),
+            "customer_cost_usd": round(cust, 6),
+            "delta_usd": round(cust - prov, 6),
+        }
+    return {
+        "organization_id": organization_id,
+        "by_resource_type": by_type,
+        "total_provider_cost_usd": round(tot_prov, 6),
+        "total_customer_cost_usd": round(tot_cust, 6),
+        "margin_usd": round(tot_cust - tot_prov, 6),
+        "event_count": tot_events,
+    }

@@ -1,0 +1,49 @@
+groups:
+  - name: orquanta_slo_and_ops
+    rules:
+      - alert: OrQuantaApiHigh5xxRate
+        expr: |
+          sum(rate(orquanta_http_requests_total{status_code=~"5.."}[5m]))
+          / clamp_min(sum(rate(orquanta_http_requests_total[5m])), 1e-6) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OrQuanta API 5xx error rate exceeds 2% over 5 minutes"
+          description: "Investigate FastAPI logs, PostgreSQL connectivity, and Redis health."
+
+      - alert: OrQuantaApiHighLatencyP99
+        expr: |
+          histogram_quantile(0.99, sum(rate(orquanta_http_request_duration_seconds_bucket[5m])) by (le)) > 2.0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OrQuanta API p99 request latency exceeds 2.0s"
+
+      - alert: OrQuantaJobFailureSpike
+        expr: |
+          sum(rate(orquanta_jobs_completed_total{status="failed"}[15m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated GPU job failure rate over 15m window"
+
+      - alert: OrQuantaInferenceErrorSpike
+        expr: |
+          sum(rate(orquanta_inference_requests_total{status="error"}[5m]))
+          / clamp_min(sum(rate(orquanta_inference_requests_total[5m])), 1e-6) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference gateway error rate exceeds 5%"
+
+      - alert: OrQuantaApiTargetDown
+        expr: up{job="orquanta-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "OrQuanta API Prometheus scrape target is unreachable"

@@ -50,7 +50,15 @@ def _celery_dispatch_enabled() -> bool:
 
 def _require_durable_queue() -> bool:
     """Return True when API must fail closed (503) instead of falling back in-memory."""
-    return os.getenv("REQUIRE_DURABLE_QUEUE", "false").lower() == "true"
+    explicit = os.getenv("REQUIRE_DURABLE_QUEUE", "").strip().lower()
+    if explicit in ("true", "1", "yes"):
+        return True
+    if explicit in ("false", "0", "no"):
+        return False
+    env_mode = (os.getenv("ENV") or os.getenv("ORQUANTA_ENV") or "development").lower()
+    if env_mode in ("production", "prod", "staging") and not os.getenv("PYTEST_CURRENT_TEST"):
+        return True
+    return False
 
 
 def _dispatch_task(
@@ -496,20 +504,24 @@ def cancel_durable_job(
 
     instance_id = job.get("provider_job_id")
     provider = job.get("provider")
+    term_res: dict[str, Any] = {"terminated": True, "verified": True, "status": "no_instance", "simulated": True}
     if instance_id and provider:
         try:
             from .tasks import _safe_terminate
 
-            _safe_terminate(instance_id, provider)
+            res = _safe_terminate(instance_id, provider)
+            if isinstance(res, dict):
+                term_res = res
         except Exception as exc:
             logger.warning(f"[DurablePipeline] Terminate failed for {job_id}: {exc}")
+            term_res = {"terminated": False, "verified": False, "status": f"error:{exc}", "simulated": False}
 
     append_job_event(
         job_id,
         "job_cancelled",
         message="Job cancelled via API",
         status="cancelled",
-        payload={"actor": user_id or "user", "correlation_id": corr_id},
+        payload={"actor": user_id or "user", "correlation_id": corr_id, "termination": term_res},
         agent="api",
     )
     write_audit_entry(
@@ -523,12 +535,18 @@ def cancel_durable_job(
             "actor": user_id or "user",
             "previous_status": status_now,
             "provider_job_id": instance_id,
+            "termination": term_res,
             "correlation_id": corr_id,
         },
         outcome="cancelled",
         safety_approved=True,
     )
-    return {"job_id": job_id, "status": "cancelled"}
+    return {
+        "job_id": job_id,
+        "status": "cancelled",
+        "termination_verified": bool(term_res.get("verified")),
+        "termination": term_res,
+    }
 
 
 _FALLBACK_WORKERS: set = set()

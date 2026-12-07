@@ -328,6 +328,50 @@ class BaseGPUProvider(ABC):
     async def is_available(self) -> bool:
         """Quick connectivity check. Returns True if the provider API is reachable."""
 
+    async def get_instance_status(self, instance_id: str, region: str | None = None) -> str:
+        """Return normalized provider instance status ('running', 'pending', 'stopped', 'terminated', 'not_found', 'unknown', 'error')."""
+        try:
+            instances = await self.list_instances(region=region)
+            for inst in instances:
+                if getattr(inst, "instance_id", None) == instance_id:
+                    return str(getattr(inst, "status", "running") or "running").lower()
+            return "not_found"
+        except Exception as exc:
+            logger.warning("[%s] get_instance_status(%s) failed: %s", self.PROVIDER_NAME, instance_id, exc)
+            return "error"
+
+    async def verify_terminated(
+        self,
+        instance_id: str,
+        region: str | None = None,
+        *,
+        attempts: int = 3,
+        interval_s: float = 0.5,
+    ) -> dict[str, Any]:
+        """Confirm with the provider API that an instance is terminated or no longer present."""
+        last_status = "unknown"
+        for attempt in range(1, max(1, attempts) + 1):
+            st = await self.get_instance_status(instance_id, region=region)
+            if isinstance(st, dict):
+                raw_st = st.get("desiredStatus") or st.get("status") or "unknown"
+                st = str(raw_st).lower()
+            last_status = str(st or "unknown").lower()
+            if last_status in ("terminated", "not_found", "exited", "dead", "deleted"):
+                return {
+                    "verified": True,
+                    "status": last_status,
+                    "attempts": attempt,
+                    "provider": self.PROVIDER_NAME,
+                }
+            if attempt < attempts:
+                await asyncio.sleep(interval_s)
+        return {
+            "verified": False,
+            "status": last_status,
+            "attempts": max(1, attempts),
+            "provider": self.PROVIDER_NAME,
+        }
+
     # ------------------------------------------------------------------
     # Common utilities
     # ------------------------------------------------------------------

@@ -83,15 +83,21 @@ async def get_goal(
     if not goal:
         raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
 
-    # Ownership check  -  admins see all goals, users see only their own
-    if user.get("role") != "admin" and goal.get("user_id") != user["sub"]:
-        raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
+    # Ownership & tenant isolation: superadmin is global; tenant admin/member
+    # cannot cross organization boundaries, and members only view their own goals.
+    caller_role = user.get("role", "developer")
+    caller_org = user.get("org_id")
+    goal_org = goal.get("organization_id")
+    if caller_role != "superadmin":
+        if goal_org and caller_org and goal_org != caller_org:
+            raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
+        if caller_role != "admin" and goal.get("user_id") != user["sub"]:
+            raise HTTPException(status_code=404, detail=f"Goal '{goal_id}' not found.")
 
     return goal
 
 
 @router.get("")
-@router.get("/")
 @router.get(
     "/",
     response_model=dict,
@@ -100,9 +106,12 @@ async def get_goal(
 async def list_goals(
     user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """List all goals submitted by the current user."""
+    """List all goals submitted by the current user (scoped to organization)."""
     orchestrator = get_orchestrator()
+    caller_org = user.get("org_id")
     goals = orchestrator.get_all_goals(user_id=user["sub"])
+    if caller_org:
+        goals = [g for g in goals if not g.get("organization_id") or g.get("organization_id") == caller_org]
     return {
         "goals": goals,
         "total": len(goals),

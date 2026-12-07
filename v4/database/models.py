@@ -134,6 +134,8 @@ class User(Base):
     name = Column(String(200))
     role = Column(String(50), nullable=False, default="operator")
     is_active = Column(Boolean, nullable=False, default=True)
+    email_verified = Column(Boolean, nullable=False, default=False)
+    email_verified_at = Column(Text, nullable=True)
     last_login_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)

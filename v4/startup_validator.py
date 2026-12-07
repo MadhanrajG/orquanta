@@ -364,4 +364,10 @@ def require_production_config(env: dict | None = None) -> list[str]:
         problems.append("CORS_ORIGINS must not contain '*'")
     if env.get("ORQUANTA_LOCAL_IN_MEMORY_REVOCATION", "false").lower() == "true":
         problems.append("ORQUANTA_LOCAL_IN_MEMORY_REVOCATION must be false in production/staging")
+    if env.get("ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK", "false").lower() == "true":
+        problems.append("ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK must be false in production/staging")
+    if env.get("REQUIRE_DURABLE_QUEUE", "").lower() == "false":
+        problems.append("REQUIRE_DURABLE_QUEUE must not be false in production/staging")
+    if env.get("DEMO_MODE", "false").lower() == "true" or env.get("ORQUANTA_DEMO_MODE", "false").lower() == "true":
+        problems.append("DEMO_MODE/ORQUANTA_DEMO_MODE must be false in production/staging")
     return problems

@@ -60,6 +60,30 @@ HEARTBEAT_LEASE_MINUTES = int(os.getenv("JOB_HEARTBEAT_LEASE_MINUTES", "5"))
 HEARTBEAT_INTERVAL_S = int(os.getenv("JOB_HEARTBEAT_INTERVAL_S", "30"))
 
 
+def _push_dlq_record(job_id: str, task_id: str, exc: str) -> None:
+    """Push permanently failed task metadata to Redis dead-letter list (non-fatal)."""
+    redis_url = os.getenv("REDIS_URL", "")
+    if not redis_url:
+        return
+    try:
+        import json as _json
+        from datetime import datetime as _dt, timezone as _tz
+        import redis as _redis
+
+        client = _redis.Redis.from_url(redis_url, socket_timeout=2, socket_connect_timeout=2)
+        payload = _json.dumps({
+            "job_id": job_id,
+            "task_id": task_id,
+            "error": str(exc)[:500],
+            "failed_at": _dt.now(_tz.utc).isoformat(),
+            "queue": "orquanta.dlq",
+        })
+        client.lpush("orquanta:dlq", payload)
+        client.ltrim("orquanta:dlq", 0, 999)
+    except Exception as dlq_exc:
+        logger.debug(f"[Task] Redis DLQ push skipped: {dlq_exc}")
+
+
 # ---------------------------------------------------------------------------
 # Base task class with structured logging
 # ---------------------------------------------------------------------------
@@ -90,6 +114,15 @@ class JobTask(Task):
                 message=f"Celery task failed: {exc}",
                 agent="celery_worker",
             )
+            append_job_event(
+                job_id,
+                event_type="dead_letter",
+                status="failed",
+                message=f"Moved to dead-letter log after Celery exhaustion: {exc}",
+                agent="celery_worker",
+                payload={"celery_task_id": task_id, "queue": "orquanta.dlq"},
+            )
+            _push_dlq_record(job_id=job_id, task_id=task_id, exc=str(exc))
             write_audit_entry(
                 organization_id=org_id,
                 job_id=job_id,
@@ -253,7 +286,7 @@ def execute_gpu_job(
                 job_id, gpu_type, gpu_count, provider_preference, max_cost_usd, max_runtime_minutes
             )
 
-        update_job_status(
+        booted = update_job_status(
             job_id,
             "booting",
             provider_job_id=instance_id,
@@ -263,6 +296,10 @@ def execute_gpu_job(
             expected_generation=job.get("lease_generation") or 0,
             organization_id=job.get("organization_id"),
         )
+        if not booted:
+            logger.warning(f"[Task] Job {job_id} booting transition rejected; cleaning up provisioned instance {instance_id}.")
+            _safe_terminate(instance_id, provider_name)
+            return {"status": "skipped", "reason": "cancelled_during_provision"}
         # Renew lease as job moves from provisioning to booting.
         update_job_heartbeat(
             job_id,
@@ -286,7 +323,8 @@ def execute_gpu_job(
                               lease_minutes=HEARTBEAT_LEASE_MINUTES,
                               organization_id=job.get("organization_id"))
         if gen is None:
-            logger.warning(f"[Task] Job {job_id} could not claim lease — another worker may own it. Aborting.")
+            logger.warning(f"[Task] Job {job_id} could not claim lease — cleaning up {instance_id} and aborting.")
+            _safe_terminate(instance_id, provider_name)
             return {"status": "skipped", "reason": "lease_lost"}
         update_job_status(
             job_id,
@@ -413,8 +451,25 @@ def execute_gpu_job(
             safety_approved=True,
         )
         logger.info(f"[Task] Job {job_id} {final_status} exit={exit_code} cost=${cost_usd:.4f} correlation_id={corr_id}")
-        _safe_terminate(instance_id, provider_name)
-        return {"status": final_status, "exit_code": exit_code, "cost_usd": cost_usd, "correlation_id": corr_id}
+        _record_gpu_metering(
+            organization_id=job.get("organization_id") or "",
+            user_id=job.get("user_id") or "",
+            job_id=job_id,
+            provider=provider_name,
+            gpu_type=gpu_type,
+            gpu_count=gpu_count,
+            duration_s=duration,
+            cost_usd=cost_usd,
+            simulated=mock_mode,
+        )
+        term_res = _safe_terminate(instance_id, provider_name)
+        return {
+            "status": final_status,
+            "exit_code": exit_code,
+            "cost_usd": cost_usd,
+            "correlation_id": corr_id,
+            "termination": term_res,
+        }
 
     except SoftTimeLimitExceeded:
         duration = time.time() - t0
@@ -559,10 +614,48 @@ def _run_coro_sync(coro_factory):
         return pool.submit(lambda: asyncio.run(coro_factory())).result()
 
 
-def _safe_terminate(instance_id: str, provider: str) -> None:
-    """Best-effort instance termination — never raises."""
-    if not instance_id or (provider != "local" and _is_mock_mode()):
+def _record_gpu_metering(
+    *,
+    organization_id: str,
+    user_id: str,
+    job_id: str,
+    provider: str,
+    gpu_type: str,
+    gpu_count: int,
+    duration_s: float,
+    cost_usd: float,
+    simulated: bool,
+) -> None:
+    """Append an idempotent GPU compute usage event to metering_ledger."""
+    if not organization_id:
         return
+    try:
+        from ..database.persistence import record_metering_event
+
+        gpu_hours = round((max(0.0, float(duration_s)) / 3600.0) * max(1, int(gpu_count or 1)), 6)
+        record_metering_event(
+            organization_id=organization_id,
+            user_id=user_id,
+            idempotency_key=f"job:{job_id}:compute",
+            resource_type="gpu_compute",
+            resource_id=job_id,
+            provider=provider,
+            quantity=gpu_hours,
+            unit="gpu_hours",
+            provider_cost_usd=float(cost_usd),
+            customer_cost_usd=float(cost_usd),
+            metadata={"gpu_type": gpu_type, "gpu_count": gpu_count, "simulated": bool(simulated)},
+        )
+    except Exception as exc:
+        logger.debug(f"[Task] GPU metering ledger write skipped for {job_id}: {exc}")
+
+
+def _safe_terminate(instance_id: str, provider: str) -> dict[str, Any]:
+    """Terminate an instance and verify provider-side teardown when in real mode. Never raises."""
+    if not instance_id:
+        return {"terminated": True, "verified": True, "status": "no_instance", "simulated": True}
+    if provider != "local" and _is_mock_mode():
+        return {"terminated": True, "verified": False, "status": "mock_terminated", "simulated": True}
     try:
         if provider == "local":
             from ..execution.pipeline import get_pipeline
@@ -570,17 +663,35 @@ def _safe_terminate(instance_id: str, provider: str) -> None:
 
             pipe = get_pipeline()
             local_prov = getattr(pipe, "_local_provider", None) or LocalGPUProvider()
-            _run_coro_sync(lambda: local_prov.terminate(instance_id))
-            return
+            ok = bool(_run_coro_sync(lambda: local_prov.terminate(instance_id)))
+            return {"terminated": ok, "verified": ok, "status": "terminated" if ok else "error", "simulated": False}
         from ..providers.provider_router import get_router
 
         router = get_router()
         p = router._providers.get(provider)
-        if p:
-            _run_coro_sync(lambda: p.terminate(instance_id))
-            logger.info(f"[Task] Terminated {provider}/{instance_id}")
+        if not p:
+            return {"terminated": False, "verified": False, "status": "provider_unloaded", "simulated": False}
+
+        async def _term_and_verify():
+            termed = await p.terminate(instance_id)
+            if hasattr(p, "verify_terminated"):
+                ver = await p.verify_terminated(instance_id, attempts=2, interval_s=0.3)
+                return bool(termed), ver
+            return bool(termed), {"verified": False, "status": "unverified"}
+
+        termed, ver = _run_coro_sync(_term_and_verify)
+        logger.info(
+            f"[Task] Terminated {provider}/{instance_id} (ok={termed}, verified={ver.get('verified')}, status={ver.get('status')})"
+        )
+        return {
+            "terminated": termed,
+            "verified": bool(ver.get("verified")),
+            "status": str(ver.get("status") or ("terminated" if termed else "error")),
+            "simulated": False,
+        }
     except Exception as exc:
         logger.error(f"[Task] Failed to terminate {provider}/{instance_id}: {exc}")
+        return {"terminated": False, "verified": False, "status": f"error:{exc}", "simulated": False}
 
 
 def _mock_provision(

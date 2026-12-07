@@ -18,8 +18,8 @@ from alembic.script import ScriptDirectory
 
 from v4.tests.test_helpers import alembic_config
 
-EXPECTED_HEAD = "013_job_idem_composite"
-PREV = "012_deployment_org"
+EXPECTED_HEAD = "015_user_email_verification"
+PREV = "014_metering_ledger_and_wizard_org"
 
 
 def _cfg(db_url: str):
@@ -91,18 +91,22 @@ def test_latest_migration_round_trips():
     try:
         cfg = _cfg(f"sqlite:///{db_path}")
         command.upgrade(cfg, "head")
-        # 013 swaps the global unique index for a composite (org, idem) one.
-        assert "ix_jobs_org_idem" in _indexes(db_path, "jobs")
-        assert "ix_jobs_idempotency_key" not in _indexes(db_path, "jobs")
+        # 015 adds email_verified + email_verified_at on users
+        assert "email_verified" in _columns(db_path, "users")
+        assert "email_verified_at" in _columns(db_path, "users")
+        assert "metering_ledger" in _tables(db_path)
+        assert "organization_id" in _columns(db_path, "wizard_sessions")
+        assert "ix_metering_ledger_org_idem" in _indexes(db_path, "metering_ledger")
 
         command.downgrade(cfg, PREV)
         assert _version(db_path) == PREV
-        assert "ix_jobs_idempotency_key" in _indexes(db_path, "jobs")
-        assert "ix_jobs_org_idem" not in _indexes(db_path, "jobs")
+        assert "email_verified" not in _columns(db_path, "users")
+        assert "metering_ledger" in _tables(db_path)
 
         command.upgrade(cfg, "head")
         assert _version(db_path) == EXPECTED_HEAD
-        assert "ix_jobs_org_idem" in _indexes(db_path, "jobs")
+        assert "email_verified" in _columns(db_path, "users")
+        assert "email_verified_at" in _columns(db_path, "users")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 

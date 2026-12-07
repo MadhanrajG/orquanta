@@ -1,11 +1,12 @@
 /* ─────────────────────────────────────────────────────────────────
-   ForgotPasswordPage.jsx  –  request + confirm password reset
-   Two modes driven by ?token= URL param
+   ForgotPasswordPage.jsx – request + confirm password reset
+   White-first enterprise card driven by ?token= URL param
    ───────────────────────────────────────────────────────────────── */
 import { useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Mail, Lock, ArrowLeft, CheckCircle, AlertTriangle, Loader2, Eye, EyeOff } from 'lucide-react'
+import { Mail, Lock, ArrowLeft, CheckCircle, AlertTriangle, Loader2, Eye, EyeOff, Check, Circle } from 'lucide-react'
+import OrQuantaLogo from '../components/OrQuantaLogo.jsx'
 
 const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
 
@@ -15,41 +16,41 @@ export default function ForgotPasswordPage() {
 
   return (
     <div style={{
-      minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: 'linear-gradient(135deg, #0F172A 0%, #1E1A3C 50%, #0F172A 100%)',
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'radial-gradient(900px 440px at 50% -10%, rgba(139,124,246,0.09), transparent 60%), var(--oq-background, #F7F8FA)',
       padding: '24px',
     }}>
       <motion.div
-        initial={{ opacity: 0, y: 24 }}
+        initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
+        transition={{ duration: 0.35 }}
         style={{
-          width: '100%', maxWidth: 440,
-          background: 'rgba(255,255,255,0.03)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 20, padding: 40,
-          backdropFilter: 'blur(20px)',
+          width: '100%',
+          maxWidth: 440,
+          background: '#FFFFFF',
+          border: '1px solid #E4E7EC',
+          borderRadius: 18,
+          padding: 36,
+          boxShadow: '0 14px 36px rgba(21, 25, 34, 0.08)',
         }}
       >
-        {/* Logo */}
-        <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <div style={{
-            width: 56, height: 56, borderRadius: 16, margin: '0 auto 16px',
-            background: 'linear-gradient(135deg, #7B2FFF, #0091FF)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 24,
-          }}>⚡</div>
-          <h1 style={{ color: '#F8FAFC', fontSize: '1.4rem', fontWeight: 700, margin: 0 }}>OrQuanta</h1>
-          <p style={{ color: '#7B2FFF', fontSize: 12, fontWeight: 600, margin: '4px 0 0', letterSpacing: '0.08em' }}>
-            GPU Cloud Intelligence
+        <div style={{ textAlign: 'center', marginBottom: 28 }}>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
+            <OrQuantaLogo variant="full" size={44} />
+          </div>
+          <p style={{ color: '#5B4AD1', fontSize: 11, fontWeight: 700, margin: 0, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+            AI Infrastructure Platform
           </p>
         </div>
 
         {token ? <ResetForm token={token} /> : <RequestForm />}
 
-        <div style={{ textAlign: 'center', marginTop: 24 }}>
-          <Link to="/login" style={{ color: '#7B2FFF', fontSize: 13, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <ArrowLeft size={13} /> Back to Sign In
+        <div style={{ textAlign: 'center', marginTop: 24, paddingTop: 18, borderTop: '1px solid #E4E7EC' }}>
+          <Link to="/login" style={{ color: '#5B4AD1', fontSize: 13, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <ArrowLeft size={14} /> Back to Sign In
           </Link>
         </div>
       </motion.div>
@@ -57,15 +58,14 @@ export default function ForgotPasswordPage() {
   )
 }
 
-/* ── Request reset form (step 1) ─────────────────────────────── */
 function RequestForm() {
   const [email, setEmail] = useState('')
-  const [status, setStatus] = useState('idle') // idle | loading | success | error
+  const [status, setStatus] = useState('idle')
   const [msg, setMsg] = useState('')
 
   const submit = async (e) => {
     e.preventDefault()
-    if (!email.includes('@')) { setMsg('Enter a valid email.'); setStatus('error'); return }
+    if (!email.includes('@')) { setMsg('Enter a valid email address.'); setStatus('error'); return }
     setStatus('loading'); setMsg('')
 
     try {
@@ -77,10 +77,10 @@ function RequestForm() {
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
         setStatus('success')
-        setMsg(data.message || 'Reset link sent — check your email.')
+        setMsg(data.message || 'If an account matches that email, a reset link has been sent.')
       } else {
         setStatus('error')
-        setMsg(data.detail || 'Something went wrong. Try again.')
+        setMsg(data.detail || 'Something went wrong. Please try again.')
       }
     } catch {
       setStatus('error')
@@ -91,12 +91,12 @@ function RequestForm() {
   if (status === 'success') {
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ textAlign: 'center' }}>
-        <CheckCircle size={48} style={{ color: '#10B981', margin: '0 auto 16px', display: 'block' }} />
-        <h2 style={{ color: '#F8FAFC', fontSize: '1.1rem', fontWeight: 700, marginBottom: 8 }}>Check your inbox</h2>
-        <p style={{ color: '#94A3B8', fontSize: 14, lineHeight: 1.6, marginBottom: 24 }}>{msg}</p>
-        <p style={{ color: '#64748B', fontSize: 12 }}>
-          Didn't receive it? Check spam or{' '}
-          <button onClick={() => setStatus('idle')} style={{ color: '#7B2FFF', background: 'none', border: 'none', cursor: 'pointer', fontSize: 12 }}>
+        <CheckCircle size={44} style={{ color: '#159B65', margin: '0 auto 14px', display: 'block' }} />
+        <h2 style={{ color: '#151922', fontSize: '1.15rem', fontWeight: 700, marginBottom: 8 }}>Check your inbox</h2>
+        <p style={{ color: '#657080', fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>{msg}</p>
+        <p style={{ color: '#657080', fontSize: 12 }}>
+          Didn&apos;t receive it? Check spam or{' '}
+          <button type="button" onClick={() => setStatus('idle')} style={{ color: '#5B4AD1', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', fontSize: 12 }}>
             try again
           </button>
         </p>
@@ -106,32 +106,36 @@ function RequestForm() {
 
   return (
     <>
-      <h2 style={{ color: '#F8FAFC', fontSize: '1.15rem', fontWeight: 700, marginBottom: 8, textAlign: 'center' }}>
+      <h1 style={{ color: '#151922', fontSize: '1.25rem', fontWeight: 700, marginBottom: 6, textAlign: 'center' }}>
         Reset your password
-      </h2>
-      <p style={{ color: '#94A3B8', fontSize: 13, textAlign: 'center', marginBottom: 28, lineHeight: 1.6 }}>
-        Enter your email and we'll send a reset link.
+      </h1>
+      <p style={{ color: '#657080', fontSize: 13.5, textAlign: 'center', marginBottom: 24, lineHeight: 1.6 }}>
+        Enter your account email and we will send password recovery instructions.
       </p>
 
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ position: 'relative' }}>
-          <Mail size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#64748B' }} />
+          <Mail size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#657080' }} />
           <input
-            type="email" value={email} onChange={e => setEmail(e.target.value)}
-            placeholder="you@example.com" required
+            type="email"
+            aria-label="Email address"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            placeholder="you@company.com"
+            required
             style={inputStyle}
           />
         </div>
 
         {msg && status === 'error' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#FF6B6B', fontSize: 13 }}>
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#C93B3B', background: 'rgba(214,69,69,0.08)', border: '1px solid rgba(214,69,69,0.2)', padding: '8px 12px', borderRadius: 8, fontSize: 13 }}>
             <AlertTriangle size={14} /> {msg}
           </div>
         )}
 
         <button type="submit" disabled={status === 'loading'} style={btnStyle}>
           {status === 'loading'
-            ? <><Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Sending…</>
+            ? <><Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Sending...</>
             : 'Send Reset Link'}
         </button>
       </form>
@@ -139,7 +143,6 @@ function RequestForm() {
   )
 }
 
-/* ── Reset password form (step 2 — arrived via email link) ─── */
 function ResetForm({ token }) {
   const [pw, setPw] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -162,7 +165,7 @@ function ResetForm({ token }) {
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
         setStatus('success')
-        setMsg(data.message || 'Password updated successfully!')
+        setMsg(data.message || 'Password updated successfully.')
       } else {
         setStatus('error')
         setMsg(data.detail || 'Reset link may have expired. Request a new one.')
@@ -176,9 +179,9 @@ function ResetForm({ token }) {
   if (status === 'success') {
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ textAlign: 'center' }}>
-        <CheckCircle size={48} style={{ color: '#10B981', margin: '0 auto 16px', display: 'block' }} />
-        <h2 style={{ color: '#F8FAFC', fontSize: '1.1rem', fontWeight: 700, marginBottom: 8 }}>Password updated!</h2>
-        <p style={{ color: '#94A3B8', fontSize: 14, marginBottom: 24 }}>{msg}</p>
+        <CheckCircle size={44} style={{ color: '#159B65', margin: '0 auto 14px', display: 'block' }} />
+        <h2 style={{ color: '#151922', fontSize: '1.15rem', fontWeight: 700, marginBottom: 8 }}>Password updated</h2>
+        <p style={{ color: '#657080', fontSize: 14, marginBottom: 22 }}>{msg}</p>
         <Link to="/login" style={{ ...btnStyle, display: 'inline-flex', textDecoration: 'none', justifyContent: 'center' }}>
           Sign In Now
         </Link>
@@ -188,52 +191,63 @@ function ResetForm({ token }) {
 
   return (
     <>
-      <h2 style={{ color: '#F8FAFC', fontSize: '1.15rem', fontWeight: 700, marginBottom: 8, textAlign: 'center' }}>
+      <h1 style={{ color: '#151922', fontSize: '1.25rem', fontWeight: 700, marginBottom: 6, textAlign: 'center' }}>
         Set new password
-      </h2>
-      <p style={{ color: '#94A3B8', fontSize: 13, textAlign: 'center', marginBottom: 28, lineHeight: 1.6 }}>
+      </h1>
+      <p style={{ color: '#657080', fontSize: 13.5, textAlign: 'center', marginBottom: 24, lineHeight: 1.6 }}>
         Choose a strong password of at least 8 characters.
       </p>
 
-      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ position: 'relative' }}>
-          <Lock size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#64748B' }} />
+          <Lock size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#657080' }} />
           <input
-            type={showPw ? 'text' : 'password'} value={pw}
+            type={showPw ? 'text' : 'password'}
+            aria-label="New password"
+            value={pw}
             onChange={e => setPw(e.target.value)}
-            placeholder="New password (min 8 chars)" required minLength={8}
+            placeholder="New password (min 8 chars)"
+            required
+            minLength={8}
             style={{ ...inputStyle, paddingRight: 44 }}
           />
-          <button type="button" onClick={() => setShowPw(v => !v)} style={{
-            position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)',
-            background: 'none', border: 'none', cursor: 'pointer', color: '#64748B', padding: 0,
-          }}>
+          <button
+            type="button"
+            aria-label={showPw ? 'Hide password' : 'Show password'}
+            onClick={() => setShowPw(v => !v)}
+            style={{
+              position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)',
+              background: 'none', border: 'none', cursor: 'pointer', color: '#657080', padding: 0,
+            }}
+          >
             {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
           </button>
         </div>
 
         <div style={{ position: 'relative' }}>
-          <Lock size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#64748B' }} />
+          <Lock size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: '#657080' }} />
           <input
-            type={showPw ? 'text' : 'password'} value={confirm}
+            type={showPw ? 'text' : 'password'}
+            aria-label="Confirm new password"
+            value={confirm}
             onChange={e => setConfirm(e.target.value)}
-            placeholder="Confirm new password" required
+            placeholder="Confirm new password"
+            required
             style={inputStyle}
           />
         </div>
 
-        {/* Password strength indicator */}
         {pw.length > 0 && <PasswordStrength password={pw} />}
 
         {msg && status === 'error' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#FF6B6B', fontSize: 13 }}>
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#C93B3B', fontSize: 13 }}>
             <AlertTriangle size={14} /> {msg}
           </div>
         )}
 
         <button type="submit" disabled={status === 'loading'} style={btnStyle}>
           {status === 'loading'
-            ? <><Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Updating…</>
+            ? <><Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Updating...</>
             : 'Update Password'}
         </button>
       </form>
@@ -249,23 +263,23 @@ function PasswordStrength({ password }) {
     { label: 'Symbol', pass: /[^A-Za-z0-9]/.test(password) },
   ]
   const score = checks.filter(c => c.pass).length
-  const color = score <= 1 ? '#FF6B6B' : score === 2 ? '#F59E0B' : score === 3 ? '#0091FF' : '#10B981'
+  const color = score <= 1 ? '#C93B3B' : score === 2 ? '#D99018' : score === 3 ? '#8B7CF6' : '#159B65'
 
   return (
     <div>
-      <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
         {[1, 2, 3, 4].map(i => (
           <div key={i} style={{
-            flex: 1, height: 3, borderRadius: 2,
-            background: i <= score ? color : 'rgba(255,255,255,0.08)',
+            flex: 1, height: 4, borderRadius: 2,
+            background: i <= score ? color : '#E4E7EC',
             transition: 'background 0.2s',
           }} />
         ))}
       </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         {checks.map(c => (
-          <span key={c.label} style={{ fontSize: 11, color: c.pass ? '#10B981' : '#64748B' }}>
-            {c.pass ? '✓' : '○'} {c.label}
+          <span key={c.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 500, color: c.pass ? '#159B65' : '#657080' }}>
+            {c.pass ? <Check size={12} /> : <Circle size={10} />} {c.label}
           </span>
         ))}
       </div>
@@ -273,13 +287,12 @@ function PasswordStrength({ password }) {
   )
 }
 
-/* ── Shared styles ─────────────────────────────────────────── */
 const inputStyle = {
   width: '100%', boxSizing: 'border-box',
-  paddingLeft: 42, paddingRight: 14, paddingTop: 12, paddingBottom: 12,
-  background: 'rgba(255,255,255,0.04)',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 10, color: '#F8FAFC', fontSize: 14,
+  paddingLeft: 42, paddingRight: 14, paddingTop: 11, paddingBottom: 11,
+  background: '#FFFFFF',
+  border: '1px solid #CFD5DF',
+  borderRadius: 10, color: '#151922', fontSize: 14,
   outline: 'none',
   transition: 'border-color 0.2s',
 }
@@ -287,7 +300,8 @@ const inputStyle = {
 const btnStyle = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
   padding: '12px 24px', borderRadius: 10, border: 'none', cursor: 'pointer',
-  background: 'linear-gradient(135deg, #7B2FFF, #0091FF)',
-  color: '#fff', fontWeight: 700, fontSize: 14, letterSpacing: '0.02em',
+  background: 'linear-gradient(135deg, #8B7CF6, #7665E8)',
+  color: '#FFFFFF', fontWeight: 600, fontSize: 14,
+  boxShadow: '0 4px 14px rgba(139,124,246,0.28)',
   transition: 'opacity 0.2s',
 }

@@ -5,9 +5,10 @@ import { useAppStore } from './store'
 import { API } from './api'
 import {
     LayoutDashboard, Target, Server, DollarSign,
-    ScrollText, Cpu, Zap, LogOut, Menu, X, AlertTriangle, Leaf, Gift, BarChart2,
+    ScrollText, Zap, LogOut, Menu, X, AlertTriangle, Leaf, Gift, BarChart2,
     Settings, HelpCircle, Loader2, CreditCard, Globe, Brain, Wand2, Crown, Clock, TrendingUp, Layers, Store
 } from 'lucide-react'
+import OrQuantaLogo from './components/OrQuantaLogo.jsx'
 import { CommandPalette, ShortcutsModal, useCommandPalette } from './components/CommandPalette.jsx'
 import OnboardingWizard from './components/OnboardingWizard.jsx'
 import Toaster from './components/toast.jsx'
@@ -200,7 +201,13 @@ function AuthProvider({ children }) {
 function LoginPage() {
     const { login, isAuth } = useAuth()
     const navigate = useNavigate()
-    const [mode, setMode] = useState('login')
+    const [mode, setMode] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const p = new URLSearchParams(window.location.search).get('mode')
+            if (p === 'register') return 'register'
+        }
+        return 'login'
+    })
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
@@ -245,17 +252,16 @@ function LoginPage() {
         <div className="oq-auth">
             <div style={{ width: '100%', maxWidth: '440px', padding: '0 16px', position: 'relative', zIndex: 1 }}>
                 <div className="oq-auth-card oq-fade-up">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-                        <div style={{ width: 40, height: 40, borderRadius: 10, background: 'linear-gradient(150deg, var(--oq-accent), #6C5CE7)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                            <Cpu size={20} style={{ color: 'var(--oq-text-inverse)' }} />
-                        </div>
-                        <div>
-                            <div className="oq-display" style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--oq-text)' }}>OrQuanta</div>
-                            <div style={{ fontSize: 12, color: 'var(--oq-text-3)' }}>AI Infrastructure Platform</div>
-                        </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 22 }}>
+                        <Link to="/" aria-label="Back to OrQuanta homepage" style={{ textDecoration: 'none', display: 'inline-flex' }}>
+                            <OrQuantaLogo variant="full" size={38} />
+                        </Link>
+                        <Link to="/" style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--oq-text-2)', textDecoration: 'none' }}>
+                            Home
+                        </Link>
                     </div>
 
-                    <div className="oq-eyebrow" style={{ marginBottom: 10 }}>Open AI Infrastructure</div>
+                    <div className="oq-eyebrow" style={{ marginBottom: 10 }}>The Intelligence Infrastructure</div>
                     <h1 className="oq-page-title" style={{ fontSize: '1.375rem', marginBottom: 6 }}>
                         {mode === 'login' ? 'Welcome back' : 'Create your account'}
                     </h1>
@@ -337,8 +343,11 @@ function LoginPage() {
                         )}
                     </div>
                 </div>
-                <div style={{ marginTop: 18, textAlign: 'center', fontSize: 12, color: 'var(--oq-text-3)' }}>
-                    Open AI Infrastructure · Models, Inference, GPU Cloud &amp; Agents
+                <div style={{ marginTop: 18, textAlign: 'center', fontSize: 12, color: 'var(--oq-text-3)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span>Open AI Infrastructure · Models, Inference, GPU Cloud &amp; Agents</span>
+                    <a href="/" style={{ color: 'var(--oq-accent)', textDecoration: 'none', fontWeight: 500 }}>
+                        ← Return to OrQuanta homepage
+                    </a>
                 </div>
             </div>
         </div>
@@ -446,9 +455,20 @@ function PublicLayout({ children }) {
 
 function AppLayout() {
     const [mobileOpen, setMobileOpen] = useState(false)
+    const [collapsed, setCollapsed] = useState(() => {
+        try { return localStorage.getItem('orquanta_sidebar_collapsed') === 'true' } catch { return false }
+    })
     const navigate = useNavigate()
     const location = useLocation()
     const { paletteOpen, setPaletteOpen, shortcutsOpen, setShortcutsOpen } = useCommandPalette(navigate)
+
+    const toggleCollapse = () => {
+        setCollapsed((v) => {
+            const next = !v
+            try { localStorage.setItem('orquanta_sidebar_collapsed', String(next)) } catch { /* ignore */ }
+            return next
+        })
+    }
 
     // Light-first default for all authenticated routes. Dark mode is an optional
     // future user preference; code/terminal panels keep their own dark styling.
@@ -466,15 +486,20 @@ function AppLayout() {
     return (
         <div className={`oq-app ${isDark ? 'dark' : ''}`}>
             <a href="#oq-main-content" className="oq-skip-link">Skip to main content</a>
-            <DarkSidebar mobileOpen={mobileOpen} onNavigate={() => setMobileOpen(false)} />
+            <DarkSidebar
+                mobileOpen={mobileOpen}
+                onNavigate={() => setMobileOpen(false)}
+                collapsed={collapsed}
+                onToggleCollapse={toggleCollapse}
+            />
             {mobileOpen && (
                 <div className="oq-scrim" onClick={() => setMobileOpen(false)} />
             )}
 
-            <div className="oq-shell-main">
-                <Topbar onMenuClick={() => setMobileOpen(true)} />
-                <main id="oq-main-content" tabIndex={-1} className={`oq-main ${isDark ? 'oq-main-dark' : 'oq-main-light'}`}>
-                    <ErrorBoundary>
+            <div className={`oq-shell-main ${collapsed ? 'oq-shell-collapsed' : ''}`}>
+                <Topbar onMenuClick={() => setMobileOpen(true)} onOpenSearch={() => setPaletteOpen(true)} />
+            <main id="oq-main-content" tabIndex={-1} className={`oq-main ${isDark ? 'oq-main-dark' : 'oq-main-light'}`}>
+                <ErrorBoundary>
                         <Suspense fallback={
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '40vh', gap: 10 }}>
                                 <Loader2 size={24} style={{ animation: 'spin 0.8s linear infinite' }} />
@@ -525,8 +550,6 @@ function AppLayout() {
                 </main>
             </div>
 
-            <OrQuantaAssistant />
-            <OnboardingWizard />
             {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onNavigate={navigate} />}
             {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
             <Toaster />
@@ -547,20 +570,100 @@ function NotFound() {
     )
 }
 
+function resolveRouterBasename() {
+    const configured = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+    if (typeof window !== 'undefined' && configured && configured !== '/') {
+        const p = window.location.pathname
+        if (p === configured || p.startsWith(`${configured}/`)) {
+            return configured
+        }
+        // When built with base '/app/' but served at root (e.g. FastAPI direct localhost:8000/),
+        // allow React Router to resolve '/' and SPA routes cleanly from root as well.
+        return '/'
+    }
+    return configured || '/'
+}
+
+function VerifyEmailPage() {
+    const [status, setStatus] = useState('verifying')
+    const [message, setMessage] = useState('Confirming your verification link...')
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search)
+        const token = params.get('token')
+        if (!token) {
+            setStatus('error')
+            setMessage('Missing verification token in URL.')
+            return
+        }
+        fetch(`${API}/auth/verify-email`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token }),
+        })
+            .then(async (r) => {
+                const body = await r.json().catch(() => ({}))
+                if (r.ok && body.verified) {
+                    setStatus('verified')
+                    setMessage(`Verified ${body.email}. You can now use all workspace features.`)
+                } else {
+                    setStatus('error')
+                    setMessage(body.detail || body.error || 'Verification link is invalid or expired.')
+                }
+            })
+            .catch(() => {
+                setStatus('error')
+                setMessage('Network error while verifying email.')
+            })
+    }, [])
+    return (
+        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F7F8FA', padding: 24 }}>
+            <div style={{ maxWidth: 420, width: '100%', background: '#FFFFFF', border: '1px solid #E4E7EC', borderRadius: 16, padding: 28, textAlign: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 18 }}>
+                    <OrQuantaLogo variant="full" size={34} />
+                </div>
+                <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#151922', marginBottom: 10 }}>
+                    {status === 'verifying' ? 'Verifying Email' : status === 'verified' ? 'Email Verified' : 'Verification Failed'}
+                </h1>
+                <p style={{ fontSize: 14, color: '#657080', lineHeight: 1.6, marginBottom: 20 }}>{message}</p>
+                <Link to="/dashboard" className="oq-btn oq-btn-primary" style={{ display: 'inline-flex' }}>
+                    Continue to Console
+                </Link>
+            </div>
+        </div>
+    )
+}
+
+function ConsoleIndexRedirect() {
+    const { isAuth } = useAuth()
+    return <Navigate to={isAuth ? '/dashboard' : '/login'} replace />
+}
+
 /* "" Root App "" */
 export default function App() {
+    const routerBasename = resolveRouterBasename()
+    const isConsoleMount = routerBasename === '/app'
     return (
         <ErrorBoundary>
             <AuthProvider>
-                <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'}>
+                <BrowserRouter basename={routerBasename}>
                     <Routes>
-                        {/* Public routes - no auth required */}
+                        {/* Public homepage on '/', console redirect on '/app/' */}
                         <Route path="/" element={
-                            <PublicLayout>
-                                <LandingPage />
-                            </PublicLayout>
+                            isConsoleMount ? (
+                                <ConsoleIndexRedirect />
+                            ) : (
+                                <PublicLayout>
+                                    <LandingPage />
+                                </PublicLayout>
+                            )
                         } />
                         <Route path="/login" element={<LoginPage />} />
+                        <Route path="/verify-email" element={<VerifyEmailPage />} />
+                        <Route path="/forgot-password" element={
+                            <Suspense fallback={null}>
+                                <ForgotPasswordPage />
+                            </Suspense>
+                        } />
                         {/* Protected routes - auth required (AppLayout renders the full route table) */}
                         <Route path="*" element={<ProtectedRoutes />} />
                     </Routes>

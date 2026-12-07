@@ -177,3 +177,43 @@ async def export_usage_endpoint(
             headers={"Content-Disposition": 'attachment; filename="orquanta-usage-ledger.csv"'},
         )
     return {"records": records, "total": len(records), "organization_id": scoped_org}
+
+
+@router.get("/ledger", summary="List append-only idempotent metering ledger events")
+async def list_metering_ledger_endpoint(
+    user: dict = Depends(get_current_user),
+    organization_id: str | None = Query(None, description="Filter by organization"),
+    resource_type: str | None = Query(None, description="Filter by resource_type"),
+    limit: int = Query(200, ge=1, le=1000),
+):
+    from ...database.persistence import list_metering_events
+
+    scoped_org = _scoped_org_id(user, organization_id)
+    if not scoped_org:
+        return {"events": [], "total": 0, "organization_id": None}
+    events = list_metering_events(scoped_org, resource_type=resource_type, limit=limit)
+    return {"events": events, "total": len(events), "organization_id": scoped_org}
+
+
+@router.get("/reconciliation", summary="Reconcile provider costs vs customer usage charges")
+async def reconciliation_summary_endpoint(
+    user: dict = Depends(get_current_user),
+    organization_id: str | None = Query(None, description="Filter by organization"),
+):
+    from ...database.persistence import get_metering_reconciliation
+
+    scoped_org = _scoped_org_id(user, organization_id)
+    if not scoped_org:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Organization scope is required for billing reconciliation.",
+        )
+    rec = get_metering_reconciliation(scoped_org)
+    # Attach real SafetyGovernor / subscription quota posture if available
+    try:
+        from ...agents.safety_governor import get_governor
+        gov = get_governor()
+        rec["daily_cap_usd"] = float(getattr(gov, "max_daily_spend_usd", 0.0) or 0.0)
+    except Exception:
+        pass
+    return rec

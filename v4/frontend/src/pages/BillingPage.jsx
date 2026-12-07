@@ -1,4 +1,4 @@
-import { SkeletonStatGrid, SkeletonCard } from '../components/Skeleton.jsx'
+import { SkeletonCard } from '../components/Skeleton.jsx'
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { API } from '../api.js';
@@ -132,8 +132,8 @@ export default function BillingPage() {
         },
         body: JSON.stringify({
           plan: planId,
-          success_url: window.location.origin + '/billing?success=true',
-          cancel_url: window.location.origin + '/billing?cancelled=true',
+          success_url: `${window.location.origin}${import.meta.env.BASE_URL}billing?success=true`,
+          cancel_url: `${window.location.origin}${import.meta.env.BASE_URL}billing?cancelled=true`,
         }),
       });
       const data = await r.json().catch(() => ({}));

@@ -26,7 +26,7 @@ except Exception as _e:
     logger.warning(f"[ProviderHealth] Celery not available: {_e}")
     _CELERY_AVAILABLE = False
 
-PROVIDERS_TO_CHECK = ["runpod", "lambda", "aws", "gcp", "azure"]
+PROVIDERS_TO_CHECK = ["runpod", "lambda", "coreweave", "aws", "gcp", "azure"]
 
 
 if _CELERY_AVAILABLE:
@@ -83,6 +83,7 @@ def _check_provider(provider: str) -> dict:
         else:
             # AWS, GCP, Azure: check env key presence only (full health check is provider-specific)
             key_map = {
+                "coreweave": "COREWEAVE_API_KEY",
                 "aws": "AWS_ACCESS_KEY_ID",
                 "gcp": "GCP_PROJECT_ID",
                 "azure": "AZURE_SUBSCRIPTION_ID",

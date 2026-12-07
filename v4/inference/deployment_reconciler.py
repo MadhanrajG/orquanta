@@ -39,13 +39,32 @@ async def _instance_status(provider: Any, instance_id: str) -> str:
     """Return 'running' | 'terminated' | 'unknown' | 'error' for an instance."""
     try:
         if hasattr(provider, "get_pod_status"):
-            status = await provider.get_pod_status(instance_id)
-            if status in ("RUNNING", "running"):
+            raw = await provider.get_pod_status(instance_id)
+            if isinstance(raw, dict):
+                if raw.get("error"):
+                    err_l = str(raw["error"]).lower()
+                    return "terminated" if ("not found" in err_l or "404" in err_l) else "error"
+                desired = str(raw.get("desiredStatus") or raw.get("status") or "").upper()
+                if desired in ("RUNNING", "CREATED", "STARTING"):
+                    return "running"
+                if desired in ("EXITED", "TERMINATED", "DEAD", "STOPPED"):
+                    return "terminated"
+                return "unknown"
+            status = str(raw or "").upper()
+            if status in ("RUNNING", "CREATED", "STARTING"):
                 return "running"
-            if status in ("EXITED", "TERMINATED", "DEAD", "STOPPED", None, ""):
+            if status in ("EXITED", "TERMINATED", "DEAD", "STOPPED", ""):
                 return "terminated"
             return "unknown"
-        # Generic providers: no cheap status call — treat as unknown (no action).
+        if hasattr(provider, "get_instance_status"):
+            raw = await provider.get_instance_status(instance_id)
+            st = str(raw.get("status") or raw.get("desiredStatus") or "unknown").lower() if isinstance(raw, dict) else str(raw or "unknown").lower()
+            if st in ("running", "active", "pending", "booting"):
+                return "running"
+            if st in ("terminated", "not_found", "exited", "dead", "stopped", "deleted"):
+                return "terminated"
+            return st if st in ("unknown", "error") else "unknown"
+        # Generic providers without status lookup: unknown (no action).
         return "unknown"
     except Exception as exc:
         logger.warning("[deploy-reconciler] status check failed %s: %s", instance_id, exc)
@@ -53,7 +72,7 @@ async def _instance_status(provider: Any, instance_id: str) -> str:
 
 
 async def _terminate_instance(provider: Any, instance_id: str) -> bool:
-    """Attempt to terminate an instance via whichever provider method exists."""
+    """Attempt to terminate an instance and verify termination via provider API."""
     for method_name in ("terminate_instance", "delete_pod", "destroy_instance", "terminate"):
         fn = getattr(provider, method_name, None)
         if fn is None:
@@ -62,6 +81,10 @@ async def _terminate_instance(provider: Any, instance_id: str) -> bool:
             res = fn(instance_id)
             if asyncio.iscoroutine(res):
                 await res
+            if hasattr(provider, "verify_terminated"):
+                ver = await provider.verify_terminated(instance_id, attempts=2, interval_s=0.3)
+                logger.warning("[deploy-reconciler] Terminated orphan instance %s (verified=%s)", instance_id, ver.get("verified"))
+                return bool(ver.get("verified"))
             logger.warning("[deploy-reconciler] Terminated orphan instance %s", instance_id)
             return True
         except Exception as exc:

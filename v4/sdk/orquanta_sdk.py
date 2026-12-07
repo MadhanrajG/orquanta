@@ -100,7 +100,7 @@ class Job:
     def refresh(self) -> "Job":
         """Fetch latest status from API."""
         if self._sdk:
-            data = self._sdk._request("GET", f"/jobs/{self.job_id}")
+            data = self._sdk._request("GET", f"/api/v1/jobs/{self.job_id}")
             self._update(data)
         return self
 
@@ -202,16 +202,16 @@ class OrQuanta:
     OrQuanta Python SDK.
 
     Parameters:
-        api_key:  OrQuanta API key (starts with 'oq_'). Defaults to OQ_API_KEY env var.
-        base_url: API base URL. Defaults to https://api.orquanta.com
+        api_key:  OrQuanta API key (starts with 'sk-orq-' or JWT token). Defaults to OQ_API_KEY env var.
+        base_url: API base URL. Defaults to OQ_API_URL env var or https://orquanta.com.
 
     Examples:
-        oq = OrQuanta(api_key="oq_...")
+        oq = OrQuanta(api_key="sk-orq-...", base_url="https://orquanta.com")
         job = oq.run("Fine-tune Mistral 7B, budget $50")
         job.wait(on_progress=lambda j: print(j.progress_pct, "%"))
     """
 
-    DEFAULT_BASE_URL = "https://api.orquanta.com"
+    DEFAULT_BASE_URL = "https://orquanta.com"
 
     def __init__(
         self,
@@ -223,9 +223,14 @@ class OrQuanta:
         if not self.api_key:
             raise AuthError(
                 "No API key provided. Pass api_key= or set OQ_API_KEY environment variable.\n"
-                "Get your key at: https://orquanta.com/dashboard/api-keys"
+                "Get your key at: https://orquanta.com/app/api-keys"
             )
-        self.base_url = (base_url or os.getenv("OQ_API_URL") or self.DEFAULT_BASE_URL).rstrip("/")
+        self.base_url = (
+            base_url
+            or os.getenv("OQ_API_URL")
+            or os.getenv("ORQUANTA_BASE_URL")
+            or self.DEFAULT_BASE_URL
+        ).rstrip("/")
         self.timeout  = timeout
         self._token: Optional[str] = None
 
@@ -275,16 +280,12 @@ class OrQuanta:
             Job object.
         """
         payload: dict[str, Any] = {
-            "goal":      goal,
-            "priority":  priority,
+            "raw_text":  goal,
         }
-        if gpu:       payload["gpu_type"]  = gpu
-        if gpu_count: payload["gpu_count"] = gpu_count
-        if budget:    payload["budget_usd"] = budget
-        if region:    payload["region"]    = region
-        if tags:      payload["tags"]      = tags
+        if budget is not None:
+            payload["budget_usd"] = budget
 
-        data = self._request("POST", "/goals", payload)
+        data = self._request("POST", "/api/v1/goals", payload)
         job = self._parse_job(data)
 
         if wait or on_progress:
@@ -300,11 +301,11 @@ class OrQuanta:
         **kwargs,
     ) -> Job:
         """Async version of run()."""
-        payload = {"goal": goal}
-        if gpu:    payload["gpu_type"]   = gpu
-        if budget: payload["budget_usd"] = budget
+        payload: dict[str, Any] = {"raw_text": goal}
+        if budget is not None:
+            payload["budget_usd"] = budget
         payload.update(kwargs)
-        data = await self._arequest("POST", "/goals", payload)
+        data = await self._arequest("POST", "/api/v1/goals", payload)
         return self._parse_job(data)
 
     # ─── Job management ───────────────────────────────────────────────
@@ -313,17 +314,17 @@ class OrQuanta:
         """List your jobs, optionally filtered by status."""
         params = f"?limit={limit}"
         if status: params += f"&status={status}"
-        data = self._request("GET", f"/jobs{params}")
+        data = self._request("GET", f"/api/v1/jobs{params}")
         return [self._parse_job(j) for j in (data.get("jobs") or data if isinstance(data, list) else [])]
 
     def job(self, job_id: str) -> Job:
         """Get a specific job by ID."""
-        data = self._request("GET", f"/jobs/{job_id}")
+        data = self._request("GET", f"/api/v1/jobs/{job_id}")
         return self._parse_job(data)
 
     def cancel(self, job_id: str) -> bool:
         """Cancel a job."""
-        self._request("DELETE", f"/jobs/{job_id}")
+        self._request("DELETE", f"/api/v1/jobs/{job_id}")
         return True
 
     # ─── Platform info ─────────────────────────────────────────────────
@@ -335,11 +336,11 @@ class OrQuanta:
 
     def health(self) -> dict:
         """Platform health check."""
-        return self._request("GET", "/health")
+        return self._request("GET", "/api/health")
 
     def agents(self) -> dict:
-        """Get status of all 5 AI agents."""
-        return self._request("GET", "/agents/status")
+        """Get status of all OrQuanta agents."""
+        return self._request("GET", "/api/v1/agents")
 
     # ─── Internal HTTP ─────────────────────────────────────────────────
 
