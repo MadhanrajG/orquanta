@@ -1,0 +1,83 @@
+name: OrQuanta Alibaba Open Code Review
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Optional Pull Request number for manual re-review
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: orquanta-alibaba-ocr-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alibaba-security-review:
+    name: Alibaba Open Code Review (v1.14.9)
+    runs-on: ubuntu-latest
+    # Security requirement: never execute privileged review on untrusted fork PRs
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check configured review secrets
+        id: creds
+        env:
+          HAS_LLM_URL: ${{ secrets.OCR_LLM_URL != '' }}
+          HAS_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN != '' }}
+        run: |
+          if [ "$HAS_LLM_URL" = "true" ] && [ "$HAS_LLM_TOKEN" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Alibaba Open Code Review skipped LLM call: configure OCR_LLM_URL and OCR_LLM_TOKEN secrets plus OCR_LLM_MODEL variable."
+          fi
+
+      - name: Record review coverage scope
+        run: |
+          mkdir -p reports/alibaba-ocr
+          {
+            echo "# Alibaba Open Code Review Coverage Manifest"
+            echo "Commit: ${{ github.sha }}"
+            echo "Event: ${{ github.event_name }}"
+            echo "Credentials Configured: ${{ steps.creds.outputs.configured }}"
+            echo "Pinned Action SHA: 90457245bcd4a0af3ad32856c8a4f03051c43e5f (v1.14.9)"
+            echo "High-Risk Targets:"
+            git diff --name-only origin/main...HEAD 2>/dev/null || ls -1 v4/api v4/agents v4/execution v4/billing v4/security
+          } > reports/alibaba-ocr/coverage-manifest.txt
+
+      - name: Run Alibaba Open Code Review
+        if: steps.creds.outputs.configured == 'true'
+        uses: alibaba/open-code-review@90457245bcd4a0af3ad32856c8a4f03051c43e5f  # v1.14.9
+        with:
+          ocr_version: '1.14.9'
+          llm_url: ${{ secrets.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL || 'qwen-plus' }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC || 'false' }}
+          effort: ${{ vars.OCR_EFFORT || 'high' }}
+          language: 'English'
+          sticky_summary: 'true'
+          incremental: 'true'
+          upload_artifacts: 'true'
+          pr_number: ${{ github.event.pull_request.number || inputs.pr_number }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Alibaba OCR coverage manifest artifact
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
+        if: always()
+        with:
+          name: alibaba-ocr-coverage-${{ github.run_id }}
+          path: reports/alibaba-ocr/
+          retention-days: 14

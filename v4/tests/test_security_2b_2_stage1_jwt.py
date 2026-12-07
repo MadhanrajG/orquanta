@@ -42,16 +42,18 @@ pytestmark = pytest.mark.usefixtures("patch_all_db_modules")
 
 @pytest.fixture
 def fresh_auth_module(test_database):
-    """Reload auth module with controlled environment.
+    """Reload auth module with controlled environment, restoring original on teardown.
 
     Re-patches the reloaded module's database config to use the same
-    temp test database as conftest, preventing cross-test database
-    contamination after reload.
+    temp test database as conftest, and restores the original module in
+    sys.modules afterwards so subsequent tests and FastAPI routers never
+    see a split auth module with an ephemeral JWT_SECRET or stale Redis client.
     """
     import importlib
     import sys
 
     mod_name = "v4.api.middleware.auth"
+    original_mod = sys.modules.get(mod_name)
     if mod_name in sys.modules:
         del sys.modules[mod_name]
     mod = importlib.import_module(mod_name)
@@ -64,7 +66,15 @@ def fresh_auth_module(test_database):
     mod._DATABASE_URL = f"sqlite:///{test_database}"
     mod._USE_PG = False
 
-    return mod
+    try:
+        yield mod
+    finally:
+        import v4.api.middleware as _mw_pkg
+        if original_mod is not None:
+            sys.modules[mod_name] = original_mod
+            setattr(_mw_pkg, "auth", original_mod)
+        else:
+            sys.modules.pop(mod_name, None)
 
 
 @pytest.fixture(autouse=True)

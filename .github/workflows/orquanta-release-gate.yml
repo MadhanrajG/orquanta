@@ -1,0 +1,43 @@
+name: OrQuanta Release Gate Consolidation
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Branch or commit SHA to evaluate for release readiness
+        required: false
+        default: main
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: orquanta-release-gate-${{ inputs.target_ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  consolidate-release-readiness:
+    name: Evaluate Independent CI & Review Gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Summarize workflow readiness status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p reports/release-gate
+          {
+            echo "# OrQuanta Release Gate Summary"
+            echo "Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Commit: ${{ github.sha }}"
+            echo "## Recent Workflow Runs"
+            gh run list --repo "$REPO" --limit 15 --json workflowName,status,conclusion,headSha,createdAt || true
+          } | tee reports/release-gate/release-gate-summary.md
+      - name: Upload release gate summary artifact
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
+        with:
+          name: orquanta-release-gate-${{ github.run_id }}
+          path: reports/release-gate/
+          retention-days: 30

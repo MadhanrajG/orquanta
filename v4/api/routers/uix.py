@@ -4,10 +4,11 @@ Prefix: /api/v1/uix
 """
 from __future__ import annotations
 
+import os
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..middleware.auth import get_current_user
+from ..middleware.auth import get_current_user, require_admin
 
 try:
     from ...agents.uix_agent import get_uix_agent
@@ -113,8 +114,13 @@ async def list_patches(user: dict = Depends(get_current_user)):
     }
 
 
-@router.post("/patches/{patch_id}/apply", summary="Apply a code patch automatically")
-async def apply_patch(patch_id: str, user: dict = Depends(get_current_user)):
+@router.post("/patches/{patch_id}/apply", summary="Apply a code patch automatically (admin, non-production only)")
+async def apply_patch(patch_id: str, user: dict = Depends(require_admin)):
+    if os.getenv("ENV", "production").lower() in ("production", "prod", "staging"):
+        raise HTTPException(
+            status_code=403,
+            detail="Automatic source patching is disabled in production/staging environments.",
+        )
     agent = get_uix_agent()
     result = await agent.apply_patch(patch_id)
     if not result["success"]:

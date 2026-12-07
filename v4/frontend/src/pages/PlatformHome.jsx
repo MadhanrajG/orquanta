@@ -91,9 +91,9 @@ export default function PlatformHome() {
               Integrate OrQuanta via a REST API and an OpenAI-compatible inference surface. Explore endpoints, create API keys and follow onboarding guides.
             </p>
             <div style={{ display: 'flex', gap: 18, marginTop: 14, flexWrap: 'wrap' }}>
-              {['OpenAI-compatible inference', 'REST API', 'API keys &amp; quotas'].map((f) => (
+              {['OpenAI-compatible inference', 'REST API', 'API keys & quotas'].map((f) => (
                 <span key={f} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--oq-text-2)', fontSize: '0.8125rem' }}>
-                  <Check size={14} color="var(--oq-success)" /> <span dangerouslySetInnerHTML={{ __html: f }} />
+                  <Check size={14} color="var(--oq-success)" /> <span>{f}</span>
                 </span>
               ))}
             </div>

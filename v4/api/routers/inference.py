@@ -15,10 +15,12 @@ Security:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
 import secrets
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -307,6 +309,48 @@ async def chat_completions_stream(
 # GET /v1/models — list available models
 # ---------------------------------------------------------------------------
 
+_LOCAL_MODELS_CACHE_TTL_S = float(os.getenv("ORQUANTA_LOCAL_MODELS_CACHE_TTL_S", "10.0"))
+_local_models_cache_ts: float = 0.0
+_local_models_cache_val: tuple[dict, dict, list, list] | None = None
+_local_models_cache_lock: asyncio.Lock | None = None
+_local_models_cache_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _probe_local_models_sync() -> tuple[dict, dict, list, list, list]:
+    from ...system.capabilities import _probe_ollama, _probe_local_openai_server
+    ollama_info = _probe_ollama(0.35)
+    local_srv = _probe_local_openai_server(0.35)
+    hf_models = []
+    onnx_models = []
+    try:
+        from ...inference.local_hf_adapter import discover_local_hf_models, discover_local_onnx_embeddings
+        hf_models = discover_local_hf_models()
+        onnx_models = discover_local_onnx_embeddings()
+    except Exception:
+        pass
+    prov_models = list_provider_models()
+    return (ollama_info, local_srv, hf_models, onnx_models, prov_models)
+
+
+async def _get_local_models_cached() -> tuple[dict, dict, list, list, list]:
+    global _local_models_cache_ts, _local_models_cache_val, _local_models_cache_lock, _local_models_cache_loop
+    now = time.monotonic()
+    if _local_models_cache_val is not None and (now - _local_models_cache_ts) < _LOCAL_MODELS_CACHE_TTL_S:
+        return _local_models_cache_val
+    loop = asyncio.get_running_loop()
+    if _local_models_cache_lock is None or _local_models_cache_loop is not loop:
+        _local_models_cache_lock = asyncio.Lock()
+        _local_models_cache_loop = loop
+    async with _local_models_cache_lock:
+        now = time.monotonic()
+        if _local_models_cache_val is not None and (now - _local_models_cache_ts) < _LOCAL_MODELS_CACHE_TTL_S:
+            return _local_models_cache_val
+        val = await asyncio.to_thread(_probe_local_models_sync)
+        _local_models_cache_val = val
+        _local_models_cache_ts = time.monotonic()
+        return val
+
+
 @v1_router.get("/models", summary="List available inference models")
 async def list_inference_models():
     """List models available for inference through OrQuanta.
@@ -315,19 +359,13 @@ async def list_inference_models():
     (always available offline when running), Model Registry catalog entries,
     and configured gateway MODEL_ROUTES.
     """
-    import asyncio
-    from ...system.capabilities import _probe_ollama, _probe_local_openai_server
-
     models = list_models()
-    provider_models = {m["model_id"]: m for m in list_provider_models()}
     data: List[Dict[str, Any]] = []
     seen: set[str] = set()
 
-    # 1. Dynamically discovered local Ollama / local OpenAI-compatible models (offloaded off event loop)
-    ollama_info, local_srv = await asyncio.gather(
-        asyncio.to_thread(_probe_ollama, 0.35),
-        asyncio.to_thread(_probe_local_openai_server, 0.35),
-    )
+    # 1. Dynamically discovered local & adapter models (cached 10s with single-flight lock off event loop)
+    ollama_info, local_srv, hf_models, onnx_models, prov_models_list = await _get_local_models_cached()
+    provider_models = {m["model_id"]: m for m in prov_models_list}
     for lm in ollama_info.get("models", []):
         mid = lm["id"]
         if mid not in seen:
@@ -385,8 +423,7 @@ async def list_inference_models():
             })
 
     try:
-        from ...inference.local_hf_adapter import discover_local_hf_models, discover_local_onnx_embeddings
-        for hfm in discover_local_hf_models():
+        for hfm in hf_models:
             mid = hfm["id"]
             if mid not in seen and hfm.get("weights_present"):
                 seen.add(mid)
@@ -422,7 +459,7 @@ async def list_inference_models():
                         },
                     },
                 })
-        for em in discover_local_onnx_embeddings():
+        for em in onnx_models:
             mid = em["id"]
             if mid not in seen:
                 seen.add(mid)

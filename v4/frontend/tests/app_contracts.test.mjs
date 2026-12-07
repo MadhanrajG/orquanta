@@ -201,3 +201,12 @@ test('App.jsx handles slow backend wakeups, detail errors, and full-path Home/OA
   assert.match(appSrc, /href=\{`\$\{API\}\/auth\/google\/login`\}/, 'Google OAuth link should target configured API origin')
   assert.match(appSrc, /<a href="\/"[^>]*>\s*Home\s*<\/a>/, 'Home link on LoginPage should exit /app to /')
 })
+
+test('PlatformHome avoids dangerouslySetInnerHTML and CommandPalette routes directly to /dashboard', () => {
+  const ph = fs.readFileSync(path.join(SRC_DIR, 'pages', 'PlatformHome.jsx'), 'utf8')
+  assert.doesNotMatch(ph, /dangerouslySetInnerHTML/, 'PlatformHome must not use dangerouslySetInnerHTML')
+
+  const cp = fs.readFileSync(path.join(SRC_DIR, 'components', 'CommandPalette.jsx'), 'utf8')
+  assert.match(cp, /action:\s*'nav:\/\/dashboard'/, 'Dashboard command must route directly to /dashboard')
+  assert.match(cp, /aria-label="Search commands, pages, actions"/, 'CommandPalette search input needs aria-label')
+})
