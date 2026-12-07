@@ -19,8 +19,9 @@
 
 ## 2. Current Execution Status & External Prerequisite
 
-- **Repository Implementation Status:** **IMPLEMENTED & VERIFIED** against `anomalyco/opencode@v2.4.5`.
-- **Cloud LLM Execution Status:** **REQUIRES EXTERNAL SECRET** — inspecting `gh secret list` confirms none of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `OPENCODE_API_KEY` are currently set in `MadhanrajG/orquanta`. The workflow executes deterministic diagnostics cleanly and emits a clear `::notice::` when no LLM key secret is present.
+- **Repository Implementation Status:** **IMPLEMENTED & CI-VERIFIED** against `anomalyco/opencode@v2.4.5`.
+- **Observed GitHub Actions Execution (`6170c72`, Run `47905253583`):** **PASSED (`49s`)** — executed targeted `pytest`, `npm run lint` (`60` files), and `npm test` (`47/47` pass), downloaded `opencode-linux-x64.tar.gz` (`v2.4.5`) and verified SHA-256 (`/tmp/opencode.tar.gz: OK`), emitted `::notice::OpenCode LLM audit step skipped: set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or OPENCODE_API_KEY...`, and uploaded `opencode-independent-audit-47905253583.zip` (`Artifact ID 16098916491`).
+- **Cloud LLM Execution Status:** **REQUIRES EXTERNAL SECRET** — inspecting `gh secret list` confirms none of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `OPENCODE_API_KEY` are currently set in `MadhanrajG/orquanta`, so no OpenCode LLM audit JSON report has been generated yet.
 - **Exact Setup Required to Enable Live OpenCode Runs:**
   1. Add one provider secret in GitHub Secrets (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `OPENCODE_API_KEY`).
   2. Set GitHub Variable `OPENCODE_MODEL` (e.g., `anthropic/claude-sonnet-4-5`, matching `provider/model`).

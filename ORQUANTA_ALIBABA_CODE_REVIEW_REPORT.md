@@ -19,8 +19,9 @@
 
 ## 2. Current Execution Status & External Prerequisite
 
-- **Repository Implementation Status:** **IMPLEMENTED & VERIFIED** against official `action.yml` schema (`v1.14.9`).
-- **Cloud LLM Execution Status:** **REQUIRES EXTERNAL SECRET** — inspecting `gh secret list --repo MadhanrajG/orquanta` and `gh variable list --repo MadhanrajG/orquanta` confirms `OCR_LLM_URL` and `OCR_LLM_TOKEN` are not yet added to the repository. Until set by the repository owner, the workflow cleanly verifies credentials, emits a GitHub Actions `::notice::` disclosing the missing secrets, and uploads the coverage manifest without falsifying review results.
+- **Repository Implementation Status:** **IMPLEMENTED & CI-VERIFIED** against official `action.yml` schema (`v1.14.9`).
+- **Observed GitHub Actions Execution (`6170c72`, Run `47905253250`):** **PASSED (`8s`)** — verified `actions/checkout@11bd7190...`, `alibaba/open-code-review@90457245bcd4a0af3ad32856c8a4f03051c43e5f`, emitted `::notice::Alibaba Open Code Review skipped LLM call: configure OCR_LLM_URL and OCR_LLM_TOKEN secrets...`, and uploaded coverage manifest artifact `alibaba-ocr-coverage-47905253250.zip` (`Artifact ID 16098331170`).
+- **Cloud LLM Execution Status:** **REQUIRES EXTERNAL SECRET** — inspecting `gh secret list --repo MadhanrajG/orquanta` and `gh variable list --repo MadhanrajG/orquanta` confirms `OCR_LLM_URL` and `OCR_LLM_TOKEN` are not yet added to the repository, so no automated Alibaba LLM PR review comments exist yet. Until set by the repository owner, the workflow cleanly verifies credentials and uploads the coverage manifest without falsifying review results.
 - **Exact Setup Required to Enable Live Alibaba PR Reviews:**
   1. Add GitHub Actions Secrets: `OCR_LLM_URL` (OpenAI-compatible or Anthropic endpoint) and `OCR_LLM_TOKEN`.
   2. Add GitHub Actions Variables (optional overrides): `OCR_LLM_MODEL` (default `qwen-plus`), `OCR_LLM_USE_ANTHROPIC` (`false` or `true`), `OCR_EFFORT` (`high`).
