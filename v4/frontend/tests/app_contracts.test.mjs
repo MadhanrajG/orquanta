@@ -184,3 +184,20 @@ test('Device notifications are opt-in and honest (local only, no remote push)', 
   // No remote push subscription (no VAPID / pushManager.subscribe) — local only.
   assert.doesNotMatch(notify, /pushManager|VAPID|applicationServerKey/, 'must not claim remote push')
 })
+
+test('Cloudflare Worker strips Render loading interstitials, supports CORS allowlist, and redirects SPA shortcuts', () => {
+  const workerSrc = fs.readFileSync(path.resolve('..', '..', 'worker.js'), 'utf8')
+  assert.match(workerSrc, /isRenderInterstitial/, 'worker must detect Render cold-start/loading HTML')
+  assert.match(workerSrc, /orquantaWarmingResponse/, 'worker must return OrQuanta JSON/HTML instead of Render branding')
+  assert.match(workerSrc, /corsHeadersFor/, 'worker must compute origin-aware CORS headers')
+  assert.match(workerSrc, /https:\/\/orquanta-app\.pages\.dev/, 'worker CORS allowlist must include Cloudflare Pages origin')
+  assert.match(workerSrc, /SPA_SHORTCUT_ROUTES/, 'worker must redirect /login, /dashboard, etc. to /app/*')
+})
+
+test('App.jsx handles slow backend wakeups, detail errors, and full-path Home/OAuth links', () => {
+  const appSrc = fs.readFileSync(path.join(SRC_DIR, 'App.jsx'), 'utf8')
+  assert.match(appSrc, /AbortSignal\.timeout\(30000\)/, 'auth requests should tolerate cold-start wakeups cleanly')
+  assert.match(appSrc, /err\.detail \|\| err\.error/, 'login should surface FastAPI detail errors')
+  assert.match(appSrc, /href=\{`\$\{API\}\/auth\/google\/login`\}/, 'Google OAuth link should target configured API origin')
+  assert.match(appSrc, /<a href="\/"[^>]*>\s*Home\s*<\/a>/, 'Home link on LoginPage should exit /app to /')
+})

@@ -78,7 +78,7 @@ _GOAL_COUNTER: dict[str, int] = {"submitted_today": 0}
 _JOB_COUNTER: dict[str, int] = {"completed_today": 0, "failed_today": 0}
 _ENV = os.getenv("ENV", "production")
 _DEFAULT_ORIGINS = "https://orquanta.com,https://www.orquanta.com,https://orquanta-app.pages.dev"
-ALLOWED_ORIGINS = os.getenv("CORS_ORIGINS", _DEFAULT_ORIGINS).split(",")
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", _DEFAULT_ORIGINS).split(",") if o.strip()]
 
 # Sentry  -  production error tracking + performance monitoring (no-op when DSN absent)
 _SENTRY_DSN = os.getenv("SENTRY_DSN", "")
