@@ -44,7 +44,7 @@ services:
       - key: APP_URL
         value: https://orquanta.com
       - key: CORS_ORIGINS
-        value: https://orquanta.com,https://www.orquanta.com
+        value: https://orquanta.com,https://www.orquanta.com,https://orquanta-app.pages.dev
       - key: ADMIN_EMAIL
         value: admin@orquanta.ai
       - key: DATABASE_URL

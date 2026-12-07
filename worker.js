@@ -37,19 +37,47 @@ const DOCS_SECURITY_HEADERS = {
   "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
 };
 
+const ALLOWED_CORS_ORIGINS = new Set([
+  "https://orquanta.com",
+  "https://www.orquanta.com",
+  "https://orquanta-app.pages.dev",
+  "http://localhost:3000",
+  "http://localhost:5173",
+]);
+
+function corsHeadersFor(request) {
+  const origin = request && request.headers ? (request.headers.get("Origin") || "") : "";
+  const allowOrigin = ALLOWED_CORS_ORIGINS.has(origin) ? origin : "https://orquanta.com";
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+}
+
+// Keep static alias for fallback responses without request context
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "https://orquanta.com",
   "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
   "Access-Control-Max-Age": "86400",
+  "Vary": "Origin",
 };
+
+const SPA_SHORTCUT_ROUTES = new Set([
+  "/login", "/signin", "/register", "/signup",
+  "/forgot-password", "/verify-email", "/dashboard",
+  "/billing", "/pricing", "/models", "/jobs", "/goals",
+  "/agents", "/playground", "/profile", "/api-keys",
+]);
 
 // Routes that should be proxied to the FastAPI backend
 const API_PREFIXES = [
   "/api/", "/v1/", "/auth/", "/health", "/docs", "/redoc",
   "/openapi.json", "/metrics", "/providers/", "/goals",
   "/jobs", "/agents", "/demo", "/welcome", "/ws/",
-  "/register", "/pricing", "/signup",
 ];
 
 function isApiRoute(path) {
@@ -62,36 +90,86 @@ function addHeaders(response, extra = {}, secHeaders = SECURITY_HEADERS) {
   return r;
 }
 
-async function proxyTo(request, originUrl) {
+function isRenderInterstitial(resp, bodyText) {
+  const routing = (resp.headers.get("x-render-routing") || "").toLowerCase();
+  if (routing === "no-server" || routing.includes("loading")) return true;
+  const ct = (resp.headers.get("content-type") || "").toLowerCase();
+  if (!ct.includes("text/html")) return false;
+  const lower = bodyText.toLowerCase();
+  return (
+    lower.includes("application loading")
+    || lower.includes("your free instance will spin down")
+    || (lower.includes("render") && (lower.includes("spinning up") || lower.includes("waking up")))
+  );
+}
+
+function orquantaWarmingResponse(request, expectJson) {
+  const cors = corsHeadersFor(request);
+  if (expectJson) {
+    return new Response(
+      JSON.stringify({
+        error: "OrQuanta API is warming up. Please retry in a few seconds.",
+        code: "BACKEND_WARMING",
+        retry_after: 5,
+      }),
+      {
+        status: 503,
+        headers: { "Content-Type": "application/json", "Retry-After": "5", ...cors },
+      }
+    );
+  }
+  return new Response(
+    `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta http-equiv="refresh" content="4"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>OrQuanta — Starting Services</title><style>body{font-family:Inter,system-ui,sans-serif;background:#fff;color:#0F172A;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}.card{max-width:420px;text-align:center;border:1px solid #E2E8F0;border-radius:14px;padding:28px}.btn{display:inline-block;margin-top:16px;padding:10px 18px;background:#7C6BF0;color:#fff;text-decoration:none;border-radius:8px;font-weight:600}</style></head><body><div class="card"><h2>OrQuanta Services Reconnecting</h2><p>Our backend API is starting up. This page refreshes automatically in a moment.</p><a class="btn" href="/app/login">Open Control Console</a></div></body></html>`,
+    { status: 503, headers: { "Content-Type": "text/html;charset=UTF-8", "Retry-After": "4", ...SECURITY_HEADERS } }
+  );
+}
+
+async function proxyTo(request, originUrl, expectJson = false) {
   const url = new URL(request.url);
   const target = `${originUrl}${url.pathname}${url.search}`;
+  const cors = corsHeadersFor(request);
 
   // WebSocket upgrade
   if (request.headers.get("Upgrade") === "websocket") {
     return fetch(target.replace(/^https?:\/\//, "wss://"), request);
   }
 
+  const hasBody = !["GET", "HEAD"].includes(request.method) && request.body !== null;
   const proxied = new Request(target, {
     method: request.method,
     headers: request.headers,
-    body: ["GET", "HEAD"].includes(request.method) ? null : request.body,
+    body: hasBody ? request.body : null,
     redirect: "follow",
+    ...(hasBody ? { duplex: "half" } : {}),
   });
 
   try {
-    const resp = await fetch(proxied);
-    return addHeaders(resp, CORS_HEADERS);
+    const resp = await fetch(proxied, { signal: AbortSignal.timeout(25000) });
+    const ct = (resp.headers.get("content-type") || "").toLowerCase();
+    const xRender = (resp.headers.get("x-render-routing") || "").toLowerCase();
+    if ((ct.includes("text/html") && (expectJson || !resp.ok || xRender)) || xRender === "no-server") {
+      const bodyText = await resp.text();
+      if (isRenderInterstitial(resp, bodyText) || (expectJson && !resp.ok && ct.includes("text/html"))) {
+        return orquantaWarmingResponse(request, expectJson);
+      }
+      return new Response(bodyText, {
+        status: resp.status,
+        statusText: resp.statusText,
+        headers: { ...Object.fromEntries(resp.headers), ...SECURITY_HEADERS, ...cors },
+      });
+    }
+    return addHeaders(resp, cors);
   } catch (err) {
     return new Response(
       JSON.stringify({ error: "Gateway error", detail: err.message }),
-      { status: 502, headers: { "Content-Type": "application/json", ...CORS_HEADERS } }
+      { status: 502, headers: { "Content-Type": "application/json", ...cors } }
     );
   }
 }
 
 // Keep backward compat alias
-const proxyToBackend = (req, env) =>
-  proxyTo(req, env.BACKEND_URL || "https://orquanta-sg.onrender.com");
+const proxyToBackend = (req, env, expectJson = false) =>
+  proxyTo(req, env.BACKEND_URL || "https://orquanta-sg.onrender.com", expectJson);
 
 function landingPage(env) {
   const appUrl = env.APP_URL || "/app";
@@ -489,7 +567,7 @@ export default {
 
     // CORS preflight
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: { ...CORS_HEADERS, ...SECURITY_HEADERS } });
+      return new Response(null, { status: 204, headers: { ...corsHeadersFor(request), ...SECURITY_HEADERS } });
     }
 
     // Root landing page  -  redesigned marketing page served at the edge
@@ -522,18 +600,28 @@ export default {
       });
       try {
         const resp = await fetch(proxied);
-        return addHeaders(resp, CORS_HEADERS);
+        const extraHeaders = corsHeadersFor(request);
+        if (!pagesPath.startsWith("/assets/")) {
+          extraHeaders["Cache-Control"] = "no-store";
+        }
+        return addHeaders(resp, extraHeaders);
       } catch (err) {
         return new Response(
           JSON.stringify({ error: "Pages error", detail: err.message }),
-          { status: 502, headers: { "Content-Type": "application/json", ...CORS_HEADERS } }
+          { status: 502, headers: { "Content-Type": "application/json", ...corsHeadersFor(request) } }
         );
       }
     }
 
-    // /register -> /app (React handles registration)
+    // Redirect root SPA UI shortcuts to canonical /app/* console routes
     if (path === "/register" || path === "/signup") {
-      return Response.redirect(url.origin + '/app', 302);
+      return Response.redirect(url.origin + "/app/login?mode=register", 302);
+    }
+    if (path === "/signin" || path === "/login") {
+      return Response.redirect(url.origin + "/app/login" + url.search, 302);
+    }
+    if (SPA_SHORTCUT_ROUTES.has(path)) {
+      return Response.redirect(url.origin + "/app" + path + url.search, 302);
     }
 
     // API route check  -  proxy to backend
@@ -544,27 +632,27 @@ export default {
         { method: request.method, headers: request.headers, redirect: "follow" }
       );
       try {
-        const resp = await fetch(proxied);
-        return addHeaders(resp, CORS_HEADERS, DOCS_SECURITY_HEADERS);
+        const resp = await fetch(proxied, { signal: AbortSignal.timeout(25000) });
+        return addHeaders(resp, corsHeadersFor(request), DOCS_SECURITY_HEADERS);
       } catch (err) {
         return new Response(
           JSON.stringify({ error: "Docs unavailable", detail: err.message }),
-          { status: 502, headers: { "Content-Type": "application/json", ...CORS_HEADERS } }
+          { status: 502, headers: { "Content-Type": "application/json", ...corsHeadersFor(request) } }
         );
       }
     }
 
-    if (isApiRoute(path)) return proxyToBackend(request, env);
+    if (isApiRoute(path)) return proxyToBackend(request, env, true);
 
     // FastAPI backend on Render Singapore  -  all other routes
-    return proxyToBackend(request, env);
+    return proxyToBackend(request, env, false);
   },
 
   // Cron: every 5 min  -  keeps Render free tier alive (prevents 30-60s cold starts)
   async scheduled(_event, env, ctx) {
     const backend = env.BACKEND_URL || "https://orquanta-sg.onrender.com";
     ctx.waitUntil(
-      fetch(`${backend}/api/health`, { method: "GET" }).then(r =>
+      fetch(`${backend}/api/health`, { method: "GET", signal: AbortSignal.timeout(15000) }).then(r =>
         console.log(`[keepalive] ${new Date().toISOString()} -> HTTP ${r.status}`)
       ).catch(e =>
         console.error(`[keepalive] failed: ${e.message}`)

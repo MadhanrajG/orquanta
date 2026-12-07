@@ -3,10 +3,10 @@
 **Started:** 2026-12-06  
 **Latest Update:** 2026-12-07  
 **Repository:** `c:\ai-gpu-cloud` (`origin`: `https://github.com/MadhanrajG/orquanta.git`)  
-**Feature Branch / HEAD:** `uiux/premium-redesign` @ `83c5d2c`  
-**Main Branch HEAD:** `7fa2968`  
+**Feature Branch / HEAD:** `uiux/premium-redesign` @ `c42bb33`  
+**Main Branch HEAD:** `b7d4afa023756665c4d3853742733cf9119a509e` (PR `#3` merged)  
 **Release Candidate Branch:** `release/orquanta-2.0-rc1` @ `367c3c1`  
-**Open PR:** PR `#3` (`uiux/premium-redesign` -> `main`)  
+**Merged PR:** PR `#3` (`uiux/premium-redesign` -> `main`, merged `2026-12-07T17:06:11Z`)  
 **Protected Files:** `v4/alembic/env.py`, `v4/tests/conftest.py` (untouched throughout)
 
 ---
@@ -15,7 +15,7 @@
 
 ### Entry 1 — Phase 2 Backend Hardening & Metering (2026-12-06)
 - Audited git state, migrations `001`–`013`, DB/reconcilers/providers/gateway/agents/billing/Prometheus.
-- Implemented Migration `014_metering_ledger_and_wizard_org.py`, fail-closed `require_production_config()`, reconciler `get_pod_status()` dict unwrapping, `BaseGPUProvider.verify_terminated()`, partial-provision orphan cleanup, `coreweave` provider health, `ergo_agent_runtime` dynamic `USE_REAL_INFERENCE` check, `metering_ledger` emitters & `/api/v1/usage/ledger` + `/reconciliation`, Prometheus `redis-exporter:9121` & alert rules.
+- Implemented Migration `014_metering_ledger_and_wizard_org.py` (Revision ID `014_metering_ledger_org`), fail-closed `require_production_config()`, reconciler `get_pod_status()` dict unwrapping, `BaseGPUProvider.verify_terminated()`, partial-provision orphan cleanup, `coreweave` provider health, `ergo_agent_runtime` dynamic `USE_REAL_INFERENCE` check, `metering_ledger` emitters & `/api/v1/usage/ledger` + `/reconciliation`, Prometheus `redis-exporter:9121` & alert rules.
 - Observed pre-Phase-3 full backend suite (excluding `test_browser_journeys_e2e.py`): **`954 passed, 35 skipped, 8 warnings`**; Bandit: `0` HIGH (`50,561` LOC).
 
 ### Entry 2 — Phase 3 Product Truth, Live Data & Routing (2026-12-06 / 2026-12-07)
@@ -40,3 +40,12 @@
   - `bandit -r ... -lll`: **`0` HIGH findings** across `51,675` LOC
   - `python -m v4.security.secret_scan`: **`0` secrets**
   - `pytest v4/tests/test_phase3_browser_customer_journeys.py v4/tests/test_browser_journeys_e2e.py`: **`2 passed, 1 warning` (`151.40s`, post-final-edit)**.
+
+### Entry 4 — Release Promotion, CI Remediation, PR #3 Merge & Live Cutover Verification (2026-12-07)
+- Committed launch work (`2b74350`), merged `origin/main` resolving `landing_page.js` (`521ec26`), and diagnosed initial CI failures:
+  - Fixed Migration `014` revision ID length (`014_metering_ledger_and_wizard_org` → `014_metering_ledger_org`, fitting PostgreSQL `alembic_version.version_num` `VARCHAR(32)`) and guarded SPA HTML assertions in `test_canonical_public_and_console_routes` when `v4/frontend/dist` is absent on backend-only CI runners (`f62de48`; local `13 passed` in `15.34s`).
+  - Moved misplaced staging JUnit XML step in `.github/workflows/deploy.yml` back under `staging-services-integration` ahead of `browser-e2e` (`c42bb33`).
+- Verified all PR `#3` CI checks passed on `c42bb33`, merged PR `#3` to `main` (`b7d4afa023756665c4d3853742733cf9119a509e`), and observed both `main` workflows pass (`47874640222` `OrQuanta CI/CD — $0 Stack` `success`; `47874640221` `OrQuanta Integration Tests — PostgreSQL 16 + Redis 7` `success`).
+- Live verification against `https://orquanta.com/` after deploy:
+  - Cloudflare Worker (`/`) and Cloudflare Pages (`/app/*`) ARE LIVE at `b7d4afa`: `/` returns `200` (`OrQuanta — The Intelligence Infrastructure for the AI Era`, `rgb(255, 255, 255)`), `/app/login` renders React `Welcome back` with `orquanta-logo.png` (`200`, `36,170` bytes) and `0` console/JS errors.
+  - Render backend (`orquanta-sg.onrender.com`, deploy triggered as `dep-dcbehn0n74is73bp52d0`) remained on `v1.0.0` (`checks.redis: false`; `/api/v1/pricing/capabilities` & `/auth/verify-email` `404`), blocked on Render dashboard configuration (`REDIS_URL`, `ORQUANTA_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, `API_KEY_SALT`) enforced by `require_production_config()`.
