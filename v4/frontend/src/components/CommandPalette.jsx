@@ -14,7 +14,7 @@ import { notify } from './toast.jsx'
 """""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""" */
 
 const COMMANDS = [
- { id:'dash', label:'Go to Dashboard', icon:'', shortcut:'G D', action:'nav://' },
+ { id:'dash', label:'Go to Dashboard', icon:'', shortcut:'G D', action:'nav://dashboard' },
  { id:'goals', label:'Submit New Goal', icon:'', shortcut:'N', action:'nav://goals' },
  { id:'jobs', label:'View All Jobs', icon:'', shortcut:'G J', action:'nav://jobs' },
  { id:'agents', label:'Agent Monitor', icon:'', shortcut:'G A', action:'nav://agents' },
@@ -88,7 +88,7 @@ function ShortcutsModal({ onClose }) {
   <span className="text-lg"></span>
   <h3 className="font-semibold" style={{ color:'var(--oq-text)' }}>Keyboard Shortcuts</h3>
   </div>
-  <button onClick={onClose} className="text-xs"><Kbd>Esc</Kbd></button>
+  <button onClick={onClose} aria-label="Close keyboard shortcuts" className="text-xs"><Kbd>Esc</Kbd></button>
   </div>
   <div className="p-6 grid grid-cols-2 gap-6 max-h-96 overflow-y-auto">
   {SHORTCUT_HELP.map(group => (
@@ -179,7 +179,7 @@ function CommandPalette({ onClose, onNavigate }) {
   {/* Input */}
   <div className="flex items-center gap-3 px-4 py-3.5 border-b" style={{ borderColor:'var(--oq-border)' }}>
   <span style={{ color:'var(--oq-text-3)' }}></span>
-  <input ref={inputRef} id="palette-input"
+  <input ref={inputRef} id="palette-input" aria-label="Search commands, pages, actions"
   value={query} onChange={e => setQuery(e.target.value)} onKeyDown={handleKey}
   placeholder="Search commands, pages, actions..."
   className="flex-1 bg-transparent text-sm outline-none"
@@ -256,7 +256,7 @@ export function useCommandPalette(navigate) {
  if (e.key ==='g' || e.key ==='G') { gBuffer.current ='g'; return }
  if (gBuffer.current ==='g') {
  gBuffer.current =''
- if (e.key ==='d' || e.key ==='D') navigate?.('/')
+ if (e.key ==='d' || e.key ==='D') navigate?.('/dashboard')
  else if (e.key ==='j' || e.key ==='J') navigate?.('/jobs')
  else if (e.key ==='a' || e.key ==='A') navigate?.('/agents')
  else if (e.key ==='c' || e.key ==='C') navigate?.('/costs')

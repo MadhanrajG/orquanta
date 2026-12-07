@@ -508,15 +508,23 @@ class UIXAgent:
                 self._patches[patch_id] = patch
 
     async def apply_patch(self, patch_id: str) -> dict[str, Any]:
-        """Apply a specific patch to the source file."""
+        """Apply a specific patch to the source file strictly inside FRONTEND_SRC."""
+        import os as _os
+        if _os.getenv("ENV", "production").lower() in ("production", "prod", "staging"):
+            return {"success": False, "error": "Source patching is disabled in production/staging."}
         patch = self._patches.get(patch_id)
         if not patch:
             return {"success": False, "error": f"Patch '{patch_id}' not found."}
         if patch.applied:
             return {"success": False, "error": "Already applied."}
 
-        file_path = Path(patch.file_path)
-        if not file_path.exists():
+        allowed_root = FRONTEND_SRC.resolve()
+        file_path = Path(patch.file_path).resolve()
+        try:
+            file_path.relative_to(allowed_root)
+        except ValueError:
+            return {"success": False, "error": "Patch path escapes allowed frontend source directory."}
+        if not file_path.is_file():
             return {"success": False, "error": f"File not found: {file_path}"}
 
         content = file_path.read_text(encoding="utf-8")

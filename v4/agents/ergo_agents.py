@@ -37,11 +37,13 @@ _FORBIDDEN_REL_PATHS = {
     ".env",
     ".env.local",
     ".env.production",
+    ".env.staging",
+    ".env.development",
     ".git/config",
     "v4/alembic/env.py",
     "v4/tests/conftest.py",
 }
-_FORBIDDEN_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
+_FORBIDDEN_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".db", ".sqlite", ".sqlite3", ".secret")
 
 
 def _safe_workspace_path(rel_path: str, ctx: ExecutionContext) -> Path:
@@ -51,7 +53,14 @@ def _safe_workspace_path(rel_path: str, ctx: ExecutionContext) -> Path:
     if ".." in Path(cleaned).parts:
         raise ValueError("Path traversal ('..') is forbidden.")
     norm_rel = cleaned.replace("\\", "/")
-    if norm_rel in _FORBIDDEN_REL_PATHS or any(norm_rel.lower().endswith(s) for s in _FORBIDDEN_SUFFIXES):
+    base_name = Path(norm_rel).name.lower()
+    if (
+        norm_rel in _FORBIDDEN_REL_PATHS
+        or norm_rel == ".git"
+        or norm_rel.startswith(".git/")
+        or base_name.startswith(".env")
+        or any(norm_rel.lower().endswith(s) for s in _FORBIDDEN_SUFFIXES)
+    ):
         raise ValueError(f"Access to protected or sensitive path '{norm_rel}' is blocked.")
     target = (root / cleaned).resolve()
     try:
@@ -130,6 +139,8 @@ async def _tool_search_repo_files(args: Dict[str, Any], ctx: ExecutionContext) -
 
 async def _tool_run_scoped_tests(args: Dict[str, Any], ctx: ExecutionContext) -> Dict[str, Any]:
     """Run strictly allowlisted pytest or compileall verification inside the workspace."""
+    if os.getenv("ENV", "production").lower() in ("production", "prod"):
+        raise ValueError("Test execution tool is disabled in production environments.")
     target_path = args.get("test_path", "v4/tests")
     resolved = _safe_workspace_path(target_path, ctx)
     root = Path(ctx.workspace_root or _DEFAULT_WORKSPACE_ROOT).resolve()

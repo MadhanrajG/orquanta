@@ -1,82 +1,36 @@
-# ORQUANTA DEPLOYMENT RUNBOOK (Deploy · Backup · Restore · Rollback)
+# ORQUANTA 2.0 — DEPLOYMENT RUNBOOK
 
-**Authoritative operational procedure.** Stack: FastAPI on Render · Cloudflare Worker (edge/landing)
-+ Cloudflare Pages (React SPA at `/app/`) · PostgreSQL 16 · Redis 7 · Celery worker+beat.
-
-> Status labels: `VERIFIED` (run here) · `PROCEDURE` (documented, not yet executed) · `EXTERNAL` (owner/console action).
+**Updated:** 2026-12-08T00:47+05:30 (`2026-12-07T19:17Z`)  
+**Production Domain:** `https://orquanta.com/` (Cloudflare Worker + Cloudflare Pages `orquanta-app` + Render `orquanta-sg`)
 
 ---
 
-## 0. Architecture & routing contract (verified 2026-12-05)
+## 1. Pre-Deployment Gate Checklist
 
-- `orquanta.com/` → Worker landing page (edge HTML).
-- `orquanta.com/app/*` → Worker **strips `/app`** → Cloudflare Pages SPA. Vite `base:'/app/'`,
-  `BrowserRouter basename` from `BASE_URL`, Pages `_redirects` = `/* /index.html 200`.
-- `orquanta.com/api/*`, `/auth/*`, `/v1/*`, `/ws/*`, `/health`, `/docs` → Worker → Render backend.
-- Backend can also serve the SPA (`/assets` + `/app/assets`) for direct-hosting fallback.
-
----
-
-## 1. Pre-deploy gates (all must be green) — `EXTERNAL`
-
-1. `integration-tests.yml` green on the release branch (6 jobs incl. live PG16/Redis7/Celery).
-2. Local suite green: `pytest v4/tests` → 0 failed.
-3. `cd v4/frontend && npm ci && npm run build` succeeds; `npm audit --omit=dev --audit-level=high` clean.
-4. Secret scan clean: `python -m v4.security.secret_scan .`
-5. Required env set in Render (never in frontend build): `JWT_SECRET_KEY`, `AUDIT_HMAC_KEY`,
-   `API_KEY_SALT`, `ORQUANTA_ENCRYPTION_KEY`, `DATABASE_URL`, `REDIS_URL`, `CORS_ORIGINS`,
-   `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, provider keys.
-
-## 2. Database migration — `PROCEDURE`
-
-```bash
-# Point alembic.ini sqlalchemy.url at the target DB (sync psycopg2 driver), then:
-alembic -c alembic.ini upgrade head        # forward-only; never edit applied migrations
-alembic -c alembic.ini current             # confirm head = 010_billing_notebooks
-```
-Take a pre-migration backup (§3) first. Migrations are forward-only; create new revisions for changes.
-
-## 3. Backup — `PROCEDURE`
-
-```bash
-# PostgreSQL (Render external DB or self-hosted):
-pg_dump "$DATABASE_URL" --format=custom --file=orquanta_$(date +%Y%m%d_%H%M).dump
-# Redis (if used as durable state beyond cache/broker): snapshot or rely on Celery idempotency.
-```
-Store dumps in encrypted object storage; retain per policy. Record timestamp + migration head in the change ticket.
-
-## 4. Deploy — `EXTERNAL`
-
-1. Render: deploy backend service from the tagged commit; verify `/health` returns `healthy`.
-2. Cloudflare Pages: `cd v4/frontend && npm run build && npx wrangler pages deploy dist --project-name orquanta-app`.
-3. Cloudflare Worker: `npx wrangler deploy` (routes `orquanta.com/*`).
-4. Start/verify Celery: `celery -A v4.execution.celery_app worker -Q orquanta.jobs,orquanta.ops` + `beat`.
-
-## 5. Post-deploy verification — `PROCEDURE`
-
-- `curl https://orquanta.com/api/health` → healthy; `/metrics` exposes families.
-- Load `https://orquanta.com/app/` → SPA boots; deep link `/app/dashboard` resolves (Pages fallback).
-- Auth round-trip (register/login), one goal→job round-trip, one `/v1/models` call.
-- Confirm `/app/assets/*.js` returns 200 (no 404) in the browser network tab.
-
-## 6. Rollback — `PROCEDURE`
-
-1. **Backend:** Render → redeploy previous green tag/image. If a migration ran, roll forward with a
-   corrective revision (do **not** edit applied migrations); restore DB from §3 dump only if data-safe.
-2. **Frontend:** `wrangler pages deploy` the previous `dist` (keep last-known-good build artifact).
-3. **Worker:** `wrangler rollback` / redeploy previous version.
-4. **Celery:** redeploy previous image; workers are idempotent (safe to restart).
-5. Verify §5 checks pass on the rolled-back version.
-
-## 7. Restore (disaster) — `PROCEDURE`
-
-```bash
-pg_restore --clean --if-exists --no-owner --dbname="$DATABASE_URL" orquanta_YYYYMMDD_HHMM.dump
-alembic -c alembic.ini upgrade head
-# then redeploy backend/worker/pages and run §5.
-```
+1. **Confirm `main` CI Status:** All workflows green on PR & `main` (`deploy.yml`, `integration-tests.yml`, `orquanta-ci.yml`, `orquanta-browser-e2e.yml`, plus Alibaba Open Code Review & OpenCode independent audit when secrets configured).
+2. **Confirm Protected Files & Zero P0 Blockers:** `v4/alembic/env.py` and `v4/tests/conftest.py` unchanged; zero unresolved P0 code defects; `npm audit --omit=dev --audit-level=high` (`0` vulns) and `pip-audit` passing.
+3. **Database Snapshot & Migrations:** Take pre-migration PG snapshot (`python -m v4.ops.backup`) and verify Alembic reaches `015_user_email_verification` (`python -m v4.database.migrate --revision head`).
+4. **Verify Render Production Secrets (Never Print Values):** `DATABASE_URL` (PG), `REDIS_URL` (reachable), `JWT_SECRET_KEY`, `API_KEY_SALT`, `AUDIT_HMAC_KEY`, `ORQUANTA_ENCRYPTION_KEY`, `ADMIN_PASSWORD`, `ADMIN_EMAIL`, `CORS_ORIGINS=https://orquanta.com,https://www.orquanta.com,https://orquanta-app.pages.dev`, `APP_URL=https://orquanta.com`, `ENV=production`, `DEMO_MODE=false`, `ORQUANTA_DEMO_MODE=false`, `REQUIRE_DURABLE_QUEUE=true`, `ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK=false`, `ORQUANTA_LOCAL_IN_MEMORY_REVOCATION=false`, `USE_REAL_PROVIDERS=false`, `USE_REAL_INFERENCE=false`.
 
 ---
 
-**Verified locally this cycle:** routing contract consistency (vite/worker/main.py/_redirects),
-app import (336 routes), build, 849-test suite. **Not yet executed:** live deploy/backup/restore (require owner console + credentials).
+## 2. Authorised Deployment Procedure
+
+1. Merge verified PR into `main` via GitHub (never force-push).
+2. `OrQuanta CI/CD — $0 Stack` (`.github/workflows/deploy.yml`) automatically runs:
+   - `Test Suite`, `Frontend Tests & Build`, `Live PG 16 + Redis 7 + Celery Staging Gate`, `Security Scan`, `Browser E2E (Playwright)`.
+   - `Deploy CF Worker + Pages` (`wrangler deploy` for `worker.js` + `wrangler pages deploy dist --project-name orquanta-app`).
+   - `Build Docker Image → GHCR` (`ghcr.io/madhanrajg/orquanta`, `amd64` + `arm64`).
+   - `Trigger Render Production Deploy` via Render API (`RENDER_API_KEY` + `RENDER_SERVICE_ID`).
+
+---
+
+## 3. Mandatory Post-Deployment Runtime Verification
+
+A trigger `200` is **not** deployment proof. After rollout, verify all of the following against `https://orquanta.com/`:
+1. `GET https://orquanta.com/` → `200`, title `OrQuanta — The Intelligence Infrastructure for the AI Era`.
+2. `GET https://orquanta.com/login` → `302` → `/app/login`; Playwright loads `Welcome back` with zero console errors or Render branding.
+3. `GET https://orquanta.com/api/health` → `200`, `application_healthy: true`, `infrastructure_healthy: true`, `dependencies.database.healthy: true`, `dependencies.redis.healthy: true`.
+4. `GET https://orquanta.com/api/v1/pricing/capabilities` → `200` (6 providers present; proves backend is on OrQuanta 2.0, not `v1.0.0`).
+5. `GET https://orquanta.com/v1/models` → `200` containing `summary` and category breakdown.
+6. Verify authorized test account `/auth/register` → `/auth/login` → `/api/v1/auth/me` (`200`) and `/api/v1/api-keys` create/revoke lifecycle.

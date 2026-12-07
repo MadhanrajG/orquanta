@@ -7,6 +7,7 @@ authentication, Prometheus metrics exposure, and WebSocket stream.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -1599,10 +1600,45 @@ def _build_health_data() -> dict:
     }
 
 
+_HEALTH_CACHE_TTL_S = float(os.getenv("ORQUANTA_HEALTH_CACHE_TTL_S", "5.0"))
+_health_cache_ts: float = 0.0
+_health_cache_payload: dict | None = None
+_health_cache_lock: asyncio.Lock | None = None
+_health_cache_loop: asyncio.AbstractEventLoop | None = None
+
+
+async def _get_health_data_cached() -> dict:
+    """Return health snapshot off the event loop with bounded TTL + single-flight lock."""
+    global _health_cache_ts, _health_cache_payload, _health_cache_lock, _health_cache_loop
+    now = time.monotonic()
+    if _health_cache_payload is not None and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_S:
+        return {
+            **_health_cache_payload,
+            "uptime_seconds": round(now - _APP_START_TIME, 1),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "errors_last_hour": _ERROR_COUNTER["last_hour"],
+            "goals_submitted_today": _GOAL_COUNTER["submitted_today"],
+            "jobs_completed_today": _JOB_COUNTER["completed_today"],
+            "jobs_failed_today": _JOB_COUNTER["failed_today"],
+        }
+    loop = asyncio.get_running_loop()
+    if _health_cache_lock is None or _health_cache_loop is not loop:
+        _health_cache_lock = asyncio.Lock()
+        _health_cache_loop = loop
+    async with _health_cache_lock:
+        now = time.monotonic()
+        if _health_cache_payload is not None and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_S:
+            return _health_cache_payload
+        data = await asyncio.to_thread(_build_health_data)
+        _health_cache_payload = data
+        _health_cache_ts = time.monotonic()
+        return data
+
+
 @app.get("/api/health", tags=["System"], summary="Health check (JSON)", response_model=None, include_in_schema=True)
 async def api_health_json():
     """Machine-readable JSON health check. Used by Dashboard and monitoring tools."""
-    return JSONResponse(content=_build_health_data())
+    return JSONResponse(content=await _get_health_data_cached())
 
 
 @app.get("/health", tags=["System"], summary="Health check", response_class=HTMLResponse, include_in_schema=False)
@@ -1612,9 +1648,9 @@ async def health_page(request: Request):
     # If caller prefers JSON (curl, monitoring tools, OpenAPI spec), return JSON
     accept = request.headers.get("accept", "")
     if "application/json" in accept and "text/html" not in accept:
-        return JSONResponse(content=_build_health_data())
+        return JSONResponse(content=await _get_health_data_cached())
 
-    data = _build_health_data()
+    data = await _get_health_data_cached()
     uptime_s = int(data["uptime_seconds"])
     uptime_str = f"{uptime_s // 86400}d {(uptime_s % 86400) // 3600}h {(uptime_s % 3600) // 60}m {uptime_s % 60}s"
     errors = data["errors_last_hour"]
