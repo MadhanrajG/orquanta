@@ -97,22 +97,22 @@ def test_uix_apply_patch_endpoint_requires_admin(monkeypatch):
         org_id=admin_user["organization_id"],
     )
 
-    client = TestClient(app)
-    r_member = client.post(
-        "/api/v1/uix/patches/nonexistent/apply",
-        headers={"Authorization": f"Bearer {member_tok}"},
-    )
-    assert r_member.status_code == 403
+    with TestClient(app) as client:
+        r_member = client.post(
+            "/api/v1/uix/patches/nonexistent/apply",
+            headers={"Authorization": f"Bearer {member_tok}"},
+        )
+        assert r_member.status_code == 403
 
-    r_admin_dev = client.post(
-        "/api/v1/uix/patches/nonexistent/apply",
-        headers={"Authorization": f"Bearer {admin_tok}"},
-    )
-    assert r_admin_dev.status_code == 400
+        r_admin_dev = client.post(
+            "/api/v1/uix/patches/nonexistent/apply",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
+        assert r_admin_dev.status_code == 400
 
-    monkeypatch.setenv("ENV", "production")
-    r_admin_prod = client.post(
-        "/api/v1/uix/patches/nonexistent/apply",
-        headers={"Authorization": f"Bearer {admin_tok}"},
-    )
-    assert r_admin_prod.status_code == 403
+        monkeypatch.setenv("ENV", "production")
+        r_admin_prod = client.post(
+            "/api/v1/uix/patches/nonexistent/apply",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
+        assert r_admin_prod.status_code == 403
