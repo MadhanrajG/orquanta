@@ -346,6 +346,12 @@ async def list_inference_models():
                     "is_local": True,
                     "provider_registered": True,
                     "provider": "ollama",
+                    "model_type": "chat",
+                    "category": "local",
+                    "requires_credentials": False,
+                    "inference_available": True,
+                    "connection_status": "available_local",
+                    "limitations": "Runs locally via Ollama daemon.",
                     "capabilities": {"streaming": True, "tools": False, "vision": False, "context_window": 4096},
                 },
             })
@@ -368,6 +374,12 @@ async def list_inference_models():
                     "is_local": True,
                     "provider_registered": True,
                     "provider": "local_openai",
+                    "model_type": "chat",
+                    "category": "local",
+                    "requires_credentials": False,
+                    "inference_available": True,
+                    "connection_status": "available_local",
+                    "limitations": "Runs on configured LOCAL_LLM_BASE_URL server.",
                     "capabilities": {"streaming": True},
                 },
             })
@@ -396,6 +408,12 @@ async def list_inference_models():
                         "chat_generation_capable": bool(hfm.get("chat_generation_capable")),
                         "loaded": bool(hfm.get("loaded")),
                         "device": hfm.get("device"),
+                        "model_type": "chat" if hfm.get("chat_generation_capable") else (hfm.get("task") or "task"),
+                        "category": "local",
+                        "requires_credentials": False,
+                        "inference_available": True,
+                        "connection_status": "available_local",
+                        "limitations": "Local HF cache only" if hfm.get("chat_generation_capable") else f"Non-generative task model ({hfm.get('task') or 'task'}) — not for chat completions.",
                         "capabilities": {
                             "streaming": True,
                             "tools": False,
@@ -425,13 +443,21 @@ async def list_inference_models():
                         "task": "embeddings",
                         "dimensions": em.get("dimensions", 384),
                         "chat_generation_capable": False,
+                        "model_type": "embedding",
+                        "category": "embedding",
+                        "requires_credentials": False,
+                        "inference_available": True,
+                        "connection_status": "available_local",
+                        "limitations": "Embeddings only (/v1/embeddings) — does not serve /v1/chat/completions.",
                         "capabilities": {"embeddings": True, "dimensions": em.get("dimensions", 384)},
                     },
                 })
     except Exception:
         pass
 
-    # 2. Gateway routed models (Groq/OpenAI/Anthropic/Gemini/OpenRouter/Ollama/Cloudflare)
+    use_real_inf = os.getenv("USE_REAL_INFERENCE", "false").lower() == "true"
+
+    # 2. Gateway routed models (Groq/OpenAI/Anthropic/Gemini/OpenRouter/Ollama/Cloudflare/Bedrock/Ergo)
     for mid, route in MODEL_ROUTES.items():
         if mid in seen:
             continue
@@ -448,15 +474,29 @@ async def list_inference_models():
         }
         has_key = False
         if prov == "bedrock":
-            from ...inference.bedrock_adapter import _has_default_aws_chain
-            has_key = _has_default_aws_chain()
+            try:
+                from ...inference.bedrock_adapter import _has_default_aws_chain
+                has_key = _has_default_aws_chain()
+            except Exception:
+                has_key = False
         elif prov == "ergo_self_hosted":
             has_key = bool(os.getenv("AMAZON_ERGO_SELF_HOSTED_URL", "").strip())
         elif prov in env_key_map:
             has_key = bool(os.getenv(env_key_map[prov], "").strip())
-        is_real_route = (is_local and ollama_info.get("model_count", 0) > 0) or (
-            os.getenv("USE_REAL_INFERENCE", "false").lower() == "true" and has_key
-        )
+        is_real_route = (is_local and ollama_info.get("model_count", 0) > 0) or (use_real_inf and has_key)
+        if is_real_route:
+            conn_status = "available_local" if is_local else "available_cloud"
+            limitation = "Available for inference." if not is_local else "Local Ollama model ready."
+        elif is_local:
+            conn_status = "local_model_not_pulled"
+            limitation = "Requires local Ollama daemon with model pulled (e.g. ollama pull ...)."
+        elif has_key and not use_real_inf:
+            conn_status = "credentials_configured_inference_disabled"
+            limitation = "Provider credentials present, but USE_REAL_INFERENCE=false prevents external API calls."
+        else:
+            req_env = env_key_map.get(prov) or ("AWS_ACCESS_KEY_ID / IAM role" if prov == "bedrock" else "AMAZON_ERGO_SELF_HOSTED_URL")
+            conn_status = "credentials_missing"
+            limitation = f"Requires {req_env} (or tenant BYOK key) and USE_REAL_INFERENCE=true."
         data.append({
             "id": mid,
             "object": "model",
@@ -471,15 +511,28 @@ async def list_inference_models():
                 "is_local": is_local,
                 "provider_registered": validate_model_registration(mid),
                 "provider": prov,
+                "model_type": "chat",
+                "category": "local" if is_local else "cloud_inference",
+                "requires_credentials": not is_local,
+                "inference_available": is_real_route,
+                "connection_status": conn_status,
+                "limitations": limitation,
                 "capabilities": provider_models.get(mid, {}).get("capabilities", {}),
             },
         })
 
-    # 3. Registry catalog models
+    # 3. Registry catalog models (deployment targets; not inference-routable unless routed/deployed)
     for m in models:
         if m.model_id in seen:
             continue
         seen.add(m.model_id)
+        tags_l = {str(t).lower() for t in (m.tags or [])}
+        is_embed = "embeddings" in tags_l or "embed" in m.model_id.lower()
+        is_rerank = "rerank" in tags_l or "reranker" in m.model_id.lower()
+        m_type = "embedding" if is_embed else ("reranking" if is_rerank else "chat")
+        m_cat = "embedding" if is_embed else ("reranking" if is_rerank else "catalog_deployment_target")
+        in_route = m.model_id in MODEL_ROUTES
+        avail = use_real_inf and in_route
         data.append({
             "id": m.model_id,
             "object": "model",
@@ -489,16 +542,19 @@ async def list_inference_models():
                 "engines": m.supported_engines,
                 "licence": m.licence,
                 "commercial_ok": m.commercial_ok,
-                "in_routing_table": m.model_id in MODEL_ROUTES,
-                "is_real": (os.getenv("USE_REAL_INFERENCE", "false").lower() == "true") and m.model_id in MODEL_ROUTES,
+                "in_routing_table": in_route,
+                "is_real": avail,
                 "is_local": False,
-                "provider_registered": (
-                    validate_model_registration(m.model_id)
-                    if m.model_id in MODEL_ROUTES else False
-                ),
-                "provider": (
-                    MODEL_ROUTES[m.model_id]["provider"]
-                    if m.model_id in MODEL_ROUTES else None
+                "provider_registered": validate_model_registration(m.model_id) if in_route else False,
+                "provider": MODEL_ROUTES[m.model_id]["provider"] if in_route else None,
+                "model_type": m_type,
+                "category": m_cat,
+                "requires_credentials": True,
+                "inference_available": avail,
+                "connection_status": "available_cloud" if avail else "catalog_only",
+                "limitations": (
+                    f"Registry catalog specification ({m.gpu_min or 'GPU deployment required'}); "
+                    "not currently in active inference routing table — deploy to a GPU cluster or configure route."
                 ),
                 "capabilities": (
                     provider_models.get(m.model_id, {}).get("capabilities", {})
@@ -507,7 +563,20 @@ async def list_inference_models():
             },
         })
 
-    return {"object": "list", "data": data}
+    summary = {
+        "total": len(data),
+        "use_real_inference": use_real_inf,
+        "inference_available_count": sum(1 for item in data if item["orquanta"].get("inference_available")),
+        "credentials_required_count": sum(1 for item in data if item["orquanta"].get("requires_credentials")),
+        "categories": {
+            "local": sum(1 for item in data if item["orquanta"].get("category") == "local"),
+            "cloud_inference": sum(1 for item in data if item["orquanta"].get("category") == "cloud_inference"),
+            "embedding": sum(1 for item in data if item["orquanta"].get("category") == "embedding"),
+            "reranking": sum(1 for item in data if item["orquanta"].get("category") == "reranking"),
+            "catalog_deployment_target": sum(1 for item in data if item["orquanta"].get("category") == "catalog_deployment_target"),
+        },
+    }
+    return {"object": "list", "data": data, "summary": summary}
 
 
 # ---------------------------------------------------------------------------
@@ -832,9 +901,10 @@ async def api_ergo_status(
         self_hosted_probe = await self_hosted_adapter.health_check()
 
     model_record = get_model("amazon-ergo-1.0")
+    use_real_inf = os.getenv("USE_REAL_INFERENCE", "false").lower() == "true"
     return {
         "model": model_record.to_dict() if model_record else None,
-        "use_real_inference": USE_REAL_INFERENCE,
+        "use_real_inference": use_real_inf,
         "active_preferences": {
             "deployment_mode": prefs.get("deployment_mode", "bedrock"),
             "bedrock_region": prefs.get("bedrock_region", DEFAULT_BEDROCK_REGION),
@@ -976,6 +1046,34 @@ def create_model_deployment(
     deployment_id = str(uuid.uuid4())
     hourly_rate = 2.50 * gpu_count  # Estimated fallback; real pricing from provider
 
+    # Per-tenant budget gate — evaluated BEFORE any provider resource is created.
+    from ...inference.budget import BudgetExceeded, enforce_org_budget
+
+    org_deployments = [
+        d for d in _DEPLOYMENTS.values()
+        if (getattr(d, "organization_id", "") or "") == org_id
+    ]
+    try:
+        from ...execution.job_db import daily_incurred_spend_usd
+        incurred = daily_incurred_spend_usd(org_id)
+    except Exception:
+        incurred = 0.0
+    try:
+        budget = enforce_org_budget(
+            org_id, org_deployments, extra_hourly_usd=hourly_rate, incurred_usd=incurred
+        )
+    except BudgetExceeded as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "budget_exceeded",
+                "message": "Projected daily spend exceeds the organization budget cap.",
+                "projected_daily_cost_usd": round(exc.projected_usd, 4),
+                "daily_cap_usd": round(exc.cap_usd, 4),
+                "basis": "incurred_plus_projected_committed_burn",
+            },
+        )
+
     spec = build_deployment_spec(
         deployment_id=deployment_id,
         model_id=model_id,
@@ -1026,6 +1124,7 @@ def create_model_deployment(
         provider=provider,
         region=region,
         status="provisioning" if is_real else "mock",
+        organization_id=org_id,
         hourly_rate_usd=hourly_rate,
         deploy_job_id=deploy_job_id,
         created_at=datetime.now(timezone.utc).isoformat(),
@@ -1047,6 +1146,8 @@ def create_model_deployment(
         "warnings": compat.warnings,
     }
     response["estimated_hourly_cost_usd"] = hourly_rate
+    if budget is not None:
+        response["budget"] = budget
 
     if not is_real:
         response["mock_note"] = spec.get("note", "")
@@ -1090,9 +1191,22 @@ async def api_deploy_model(
 
 @deploy_router.get("", summary="List model deployments")
 async def api_list_deployments(current_user: Dict = Depends(get_current_user)):
+    org_id = current_user.get("org_id") or ""
+    if not org_id:
+        return {"deployments": [], "total": 0}
+    try:
+        for row in deployment_store.load_all(organization_id=org_id):
+            did = row.get("deployment_id")
+            if did and did not in _DEPLOYMENTS:
+                _DEPLOYMENTS[did] = DeploymentRecord(**{
+                    k: row[k] for k in DeploymentRecord.__dataclass_fields__ if k in row
+                })
+    except Exception:
+        pass
+    mine = [d for d in _DEPLOYMENTS.values() if (getattr(d, "organization_id", "") or "") == org_id]
     return {
-        "deployments": [d.to_dict() for d in _DEPLOYMENTS.values()],
-        "total": len(_DEPLOYMENTS),
+        "deployments": [d.to_dict() for d in mine],
+        "total": len(mine),
     }
 
 
@@ -1105,8 +1219,19 @@ async def api_get_deployment(
     deployment_id: str,
     current_user: Dict = Depends(get_current_user),
 ):
+    org_id = current_user.get("org_id") or ""
     d = _DEPLOYMENTS.get(deployment_id)
-    if not d:
+    if not d and org_id:
+        try:
+            row = deployment_store.get(deployment_id, organization_id=org_id)
+            if row:
+                d = DeploymentRecord(**{
+                    k: row[k] for k in DeploymentRecord.__dataclass_fields__ if k in row
+                })
+                _DEPLOYMENTS[deployment_id] = d
+        except Exception:
+            d = None
+    if not d or not org_id or (getattr(d, "organization_id", "") or "") != org_id:
         raise HTTPException(status_code=404, detail="Deployment not found.")
     return d.to_dict()
 
@@ -1120,14 +1245,75 @@ async def api_delete_deployment(
     deployment_id: str,
     current_user: Dict = Depends(get_current_user),
 ):
+    org_id = current_user.get("org_id") or ""
     d = _DEPLOYMENTS.get(deployment_id)
-    if not d:
+    if not d and org_id:
+        try:
+            row = deployment_store.get(deployment_id, organization_id=org_id)
+            if row:
+                d = DeploymentRecord(**{
+                    k: row[k] for k in DeploymentRecord.__dataclass_fields__ if k in row
+                })
+                _DEPLOYMENTS[deployment_id] = d
+        except Exception:
+            d = None
+    if not d or not org_id or (getattr(d, "organization_id", "") or "") != org_id:
         raise HTTPException(status_code=404, detail="Deployment not found.")
 
     if d.status in ("stopped", "failed"):
         return {"message": "Deployment already stopped.", "deployment_id": deployment_id}
 
-    # Mark as stopping; real teardown handled by Phase 2 Celery cancel_job
+    # Real deployments must terminate the backing GPU via the durable job
+    # (which calls _safe_terminate on the provider instance). We never claim a
+    # confirmed termination unless the cancel flow succeeded; otherwise we
+    # report "pending" and leave the record in a non-terminal "stopping" state
+    # so the reconciler can retry. Mock deployments have no provider resource.
+    if getattr(d, "is_real", False) and getattr(d, "deploy_job_id", None):
+        try:
+            from ...execution.durable_pipeline import cancel_durable_job
+
+            res = cancel_durable_job(
+                d.deploy_job_id,
+                user_id=current_user.get("sub"),
+                organization_id=org_id,
+            )
+        except Exception as exc:
+            logger.error("[deploy] cancel_durable_job raised for %s: %s", deployment_id, exc)
+            res = {"error": f"cancel_exception: {exc}"}
+
+        if res.get("error"):
+            d.status = "stopping"
+            try:
+                deployment_store.set_status(
+                    deployment_id, "stopping", failure_reason=f"cancel:{res.get('error')}"
+                )
+            except Exception as exc:
+                logger.warning("[deploy] persist stopping failed: %s", exc)
+            return {
+                "message": "GPU termination requested but not confirmed; will retry.",
+                "termination": "pending",
+                "detail": res,
+                "deployment_id": deployment_id,
+            }
+
+        d.status = "stopped"
+        try:
+            deployment_store.set_status(deployment_id, "stopped", failure_reason="stopped by user")
+        except Exception as exc:
+            logger.warning("[deploy] persist stop failed: %s", exc)
+        verified = bool(res.get("termination_verified"))
+        logger.info(
+            "[deploy] Deployment %s stopped (verified=%s) by user=%s",
+            deployment_id, verified, current_user.get("sub"),
+        )
+        return {
+            "message": "Deployment stopped; GPU termination verified." if verified else "Deployment stopped; GPU termination requested.",
+            "termination": "verified" if verified else "requested",
+            "termination_detail": res.get("termination"),
+            "deployment_id": deployment_id,
+        }
+
+    # Mock / no real provider job — nothing to terminate on the provider side.
     d.status = "stopped"
     try:
         deployment_store.set_status(deployment_id, "stopped", failure_reason="stopped by user")
@@ -1135,4 +1321,4 @@ async def api_delete_deployment(
         logger.warning("[deploy] persist stop failed: %s", exc)
     logger.info("[deploy] Deployment %s stopped by user=%s", deployment_id, current_user.get("sub"))
 
-    return {"message": "Deployment stopped. GPU resources will be cleaned up.", "deployment_id": deployment_id}
+    return {"message": "Deployment stopped.", "termination": "not_applicable", "deployment_id": deployment_id}

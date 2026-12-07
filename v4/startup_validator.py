@@ -105,6 +105,12 @@ ENV_SPEC: list[EnvCheck] = [
     # ── Notifications ────────────────────────────────────────────────────
     EnvCheck("SLACK_WEBHOOK_URL",     "info",     "Slack webhook for alerts"),
 
+    # ── Error reporting & SSO (INFO — optional features) ─────────────────
+    EnvCheck("SENTRY_DSN",           "info",     "Sentry DSN for error reporting (disabled if unset)"),
+    EnvCheck("OIDC_ISSUER",          "info",     "Enterprise OIDC SSO issuer URL (Entra ID/Okta/Auth0)"),
+    EnvCheck("OIDC_CLIENT_ID",       "info",     "Enterprise OIDC SSO client id"),
+    EnvCheck("OIDC_CLIENT_SECRET",   "info",     "Enterprise OIDC SSO client secret", secret=True),
+
     # ── App config ───────────────────────────────────────────────────────
     EnvCheck("CORS_ORIGINS",          "warning",  "Allowed CORS origins (CSV) — required in production, must not contain '*'", default=""),
     EnvCheck("PORT",                  "info",     "HTTP server port", default="8000"),
@@ -358,4 +364,10 @@ def require_production_config(env: dict | None = None) -> list[str]:
         problems.append("CORS_ORIGINS must not contain '*'")
     if env.get("ORQUANTA_LOCAL_IN_MEMORY_REVOCATION", "false").lower() == "true":
         problems.append("ORQUANTA_LOCAL_IN_MEMORY_REVOCATION must be false in production/staging")
+    if env.get("ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK", "false").lower() == "true":
+        problems.append("ORQUANTA_ALLOW_LOCAL_CPU_FALLBACK must be false in production/staging")
+    if env.get("REQUIRE_DURABLE_QUEUE", "").lower() == "false":
+        problems.append("REQUIRE_DURABLE_QUEUE must not be false in production/staging")
+    if env.get("DEMO_MODE", "false").lower() == "true" or env.get("ORQUANTA_DEMO_MODE", "false").lower() == "true":
+        problems.append("DEMO_MODE/ORQUANTA_DEMO_MODE must be false in production/staging")
     return problems

@@ -2,11 +2,20 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { User, Key, Bell, Shield, Save, Eye, EyeOff, Copy, RefreshCw, CheckCircle, Plus, Trash2, Globe, Zap, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react'
 import { useAuth } from '../App.jsx'
+import { deviceNotificationsSupported, deviceNotificationPermission, deviceNotificationsOptedIn, requestDeviceNotifications, disableDeviceNotifications } from '../lib/notify.js'
+import { useI18n } from '../i18n/index.jsx'
+import { CURRENCIES, currencyForLocale, formatPrice, convertFromUsd } from '../lib/currency.js'
 
 const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
 
 export default function ProfilePage() {
     const { user, token } = useAuth()
+    const { locale, locales, setLocale } = useI18n()
+    const [currency, setCurrencyState] = useState(() => {
+        try { const s = localStorage.getItem('orquanta_currency'); if (s && CURRENCIES.includes(s)) return s } catch {}
+        return currencyForLocale(locale)
+    })
+    const setCurrency = (c) => { setCurrencyState(c); try { localStorage.setItem('orquanta_currency', c) } catch {} }
     const [tab, setTab] = useState('profile')
     const [saving, setSaving] = useState(false)
     const [saved, setSaved] = useState(false)
@@ -18,6 +27,9 @@ export default function ProfilePage() {
         full_name: user?.name || user?.email?.split('@')[0] || '',
         email: user?.email || '',
     })
+    const [emailVerified, setEmailVerified] = useState(false)
+    const [verifyMsg, setVerifyMsg] = useState('')
+    const [verifySending, setVerifySending] = useState(false)
     const [passForm, setPassForm] = useState({ current: '', next: '', confirm: '' })
     const [error, setError] = useState('')
 
@@ -32,6 +44,21 @@ export default function ProfilePage() {
         Object.fromEntries(NOTIFICATION_ITEMS.map(n => [n.id, true]))
     )
     const [notifSaved, setNotifSaved] = useState(false)
+
+    // Device (OS) notifications opt-in — local only, no remote push backend.
+    const [deviceNotif, setDeviceNotif] = useState(() => ({
+        supported: deviceNotificationsSupported(),
+        permission: deviceNotificationPermission(),
+        optedIn: deviceNotificationsOptedIn(),
+    }))
+    const requestDeviceNotif = async () => {
+        const perm = await requestDeviceNotifications()
+        setDeviceNotif({ supported: deviceNotificationsSupported(), permission: perm, optedIn: perm === 'granted' })
+    }
+    const disableDeviceNotif = () => {
+        disableDeviceNotifications()
+        setDeviceNotif(s => ({ ...s, optedIn: false }))
+    }
 
     // API key management state
     const [apiKeys, setApiKeys] = useState([])
@@ -62,6 +89,7 @@ export default function ProfilePage() {
                         full_name: data.name || data.full_name || '',
                         email: data.email || '',
                     })
+                    setEmailVerified(Boolean(data.email_verified))
                 }
             })
             .catch(() => {})
@@ -349,8 +377,46 @@ export default function ProfilePage() {
                             {user?.email?.[0]?.toUpperCase() || 'A'}
                         </div>
                         <div>
-                            <p className="text-slate-100 font-semibold">{user?.email || 'admin@orquanta.com'}</p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-slate-100 font-semibold">{user?.email || 'admin@orquanta.com'}</p>
+                                <span style={{
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    padding: '2px 8px',
+                                    borderRadius: 9999,
+                                    background: emailVerified ? 'rgba(21,155,101,0.14)' : 'rgba(245,158,11,0.14)',
+                                    color: emailVerified ? '#159B65' : '#B45309',
+                                }}>
+                                    {emailVerified ? 'Email Verified' : 'Email Unverified'}
+                                </span>
+                            </div>
                             <p className="text-xs text-slate-500 mt-0.5">OrQuanta Member</p>
+                            {!emailVerified && (
+                                <div className="mt-2 flex items-center gap-2 flex-wrap">
+                                    <button
+                                        type="button"
+                                        disabled={verifySending}
+                                        onClick={async () => {
+                                            setVerifySending(true); setVerifyMsg('')
+                                            try {
+                                                const r = await fetch(`${API}/auth/request-verification`, {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ email: profileForm.email || user?.email }),
+                                                })
+                                                const d = await r.json().catch(() => ({}))
+                                                setVerifyMsg(d.message || (r.ok ? 'Verification link sent.' : 'Could not send email.'))
+                                            } catch {
+                                                setVerifyMsg('Network error sending verification link.')
+                                            } finally { setVerifySending(false) }
+                                        }}
+                                        className="btn-ghost text-xs px-2.5 py-1"
+                                    >
+                                        {verifySending ? 'Sending...' : 'Send Verification Email'}
+                                    </button>
+                                    {verifyMsg && <span className="text-xs text-slate-500">{verifyMsg}</span>}
+                                </div>
+                            )}
                         </div>
                     </div>
                     <div>
@@ -726,6 +792,83 @@ export default function ProfilePage() {
                         {saving ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
                         {saving ? 'Saving...' : 'Save Preferences'}
                     </button>
+                </div>
+            )}
+
+            {/* Device notifications opt-in (PWA / OS-level, local only) */}
+            {tab === 'notifications' && (
+                <div className="glass-card p-6 space-y-3 mt-5">
+                    <h3 className="text-slate-100 font-semibold flex items-center gap-2">
+                        <Bell size={16} className="text-indigo-400" /> Device Notifications
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                        Receive OS-level alerts for job completion and failures while OrQuanta is installed
+                        as an app or running in the background. This is a local capability on this device —
+                        no remote push service is contacted.
+                    </p>
+                    {!deviceNotif.supported ? (
+                        <p className="text-xs text-slate-400">This browser does not support device notifications.</p>
+                    ) : deviceNotif.permission === 'denied' ? (
+                        <p className="text-xs text-amber-400">
+                            Notifications are blocked. Enable them in your browser's site settings, then reload.
+                        </p>
+                    ) : deviceNotif.optedIn && deviceNotif.permission === 'granted' ? (
+                        <div className="flex items-center gap-3">
+                            <span className="text-xs text-emerald-400 flex items-center gap-1">
+                                <CheckCircle size={14} /> Device notifications enabled
+                            </span>
+                            <button type="button" className="btn-secondary text-xs" onClick={disableDeviceNotif}>
+                                Disable
+                            </button>
+                        </div>
+                    ) : (
+                        <button type="button" className="btn-primary flex items-center gap-2" onClick={requestDeviceNotif}>
+                            <Bell size={14} /> Enable device notifications
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {/* Language & Region (i18n) */}
+            {tab === 'notifications' && (
+                <div className="glass-card p-6 space-y-3 mt-5">
+                    <h3 className="text-slate-100 font-semibold flex items-center gap-2">
+                        <Globe size={16} className="text-indigo-400" /> Language &amp; Region
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                        Choose the interface language. Prices are shown in your region's currency using the
+                        locale's number formatting.
+                    </p>
+                    <div className="flex items-center gap-2">
+                        {locales.map((l) => (
+                            <button
+                                key={l}
+                                type="button"
+                                onClick={() => setLocale(l)}
+                                className={l === locale ? 'btn-primary text-xs' : 'btn-secondary text-xs'}
+                                aria-pressed={l === locale}
+                            >
+                                {l === 'en' ? 'English' : l === 'es' ? 'Español' : l}
+                            </button>
+                        ))}
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                        <span className="text-xs text-slate-400">Currency</span>
+                        {CURRENCIES.map((c) => (
+                            <button
+                                key={c}
+                                type="button"
+                                onClick={() => setCurrency(c)}
+                                className={c === currency ? 'btn-primary text-xs' : 'btn-secondary text-xs'}
+                                aria-pressed={c === currency}
+                            >
+                                {c}
+                            </button>
+                        ))}
+                    </div>
+                    <p className="text-xs text-slate-500 pt-1">
+                        Indicative: $1.00 ≈ {formatPrice(1, locale, currency)} · 1 USD = {convertFromUsd(1, currency).toFixed(4)} {currency}. Rates are indicative, not live.
+                    </p>
                 </div>
             )}
         </motion.div>

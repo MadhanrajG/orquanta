@@ -53,6 +53,7 @@ class DeploymentRecord:
     provider: str
     region: str
     status: str                     # pending | provisioning | starting | ready | failed | stopped
+    organization_id: str = ""       # tenant scope for user-facing reads
     instance_id: Optional[str] = None
     inference_endpoint: Optional[str] = None
     health_endpoint: Optional[str] = None
@@ -311,6 +312,7 @@ def restore_from_store() -> int:
                 provider=row.get("provider", ""),
                 region=row.get("region", ""),
                 status=row.get("status", "pending"),
+                organization_id=row.get("organization_id", "") or "",
                 instance_id=row.get("instance_id"),
                 inference_endpoint=row.get("inference_endpoint"),
                 health_endpoint=row.get("health_endpoint"),

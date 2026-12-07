@@ -119,14 +119,14 @@ class PipelineJob:
             "instance_id": self.instance_id,
             "status": self.status,
             "exit_code": self.exit_code,
-            "cost_usd": round(self.cost_usd, 4),
+            "cost_usd": round(float(self.cost_usd or 0.0), 4),
             "hourly_rate": self.hourly_rate,
             "gpu_peak_util_pct": self.gpu_peak_util_pct,
-            "gpu_peak_mem_gb": round(self.gpu_peak_mem_gb, 2),
+            "gpu_peak_mem_gb": round(float(self.gpu_peak_mem_gb or 0.0), 2),
             "created_at": self.created_at,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
-            "duration_seconds": round(self.duration_seconds, 1),
+            "duration_seconds": round(float(self.duration_seconds or 0.0), 1),
             "log_lines": self.log_lines[-100:],   # Last 100 lines for API
             "error": self.error,
             "metadata": self.metadata,
@@ -1044,8 +1044,10 @@ echo "[OrQuanta] Job completed at $(date -u)"
             "by_status": {s: sum(1 for j in jobs if j.status == s)
                           for s in [JobStatus.QUEUED, JobStatus.RUNNING,
                                     JobStatus.COMPLETED, JobStatus.FAILED]},
-            "total_cost_usd": round(sum(j.cost_usd for j in jobs), 4),
-            "total_gpu_hours": round(sum(j.duration_seconds / 3600 * j.gpu_count for j in jobs), 3),
+            "total_cost_usd": round(sum((j.cost_usd or 0) for j in jobs), 4),
+            "total_gpu_hours": round(
+                sum((j.duration_seconds or 0) / 3600 * (j.gpu_count or 0) for j in jobs), 3
+            ),
         }
 
     # --------------------------------------------------------------------------

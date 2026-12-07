@@ -15,7 +15,16 @@ import time
 
 logger = logging.getLogger("orquanta.execution.reconciler")
 
-PIPELINE_MOCK = os.getenv("USE_REAL_PROVIDERS", "false").lower() != "true"
+_IMPORT_PIPELINE_MOCK = os.getenv("USE_REAL_PROVIDERS", "false").lower() != "true"
+PIPELINE_MOCK = _IMPORT_PIPELINE_MOCK
+
+
+def _is_mock_mode() -> bool:
+    if PIPELINE_MOCK != _IMPORT_PIPELINE_MOCK:
+        return bool(PIPELINE_MOCK)
+    if os.getenv("USE_REAL_PROVIDERS", "").lower() == "true":
+        return False
+    return bool(PIPELINE_MOCK)
 
 # Lease duration for reconciler-extended heartbeats (matches worker config)
 HEARTBEAT_LEASE_MINUTES = int(os.getenv("JOB_HEARTBEAT_LEASE_MINUTES", "5"))
@@ -75,7 +84,7 @@ if _CELERY_AVAILABLE:
             lease_gen = job.get("lease_generation") or 0
 
             try:
-                if PIPELINE_MOCK or not instance_id:
+                if _is_mock_mode() or not instance_id:
                     # In mock mode, stuck jobs are auto-failed after reconcile window
                     org_id = job.get("organization_id") if job else None
                     ok = update_job_status(
@@ -314,17 +323,37 @@ def _query_provider_instance(provider: str, instance_id: str) -> str:
 
 
 async def _async_get_instance_status(provider, instance_id: str) -> str:
-    """Call provider-specific status check."""
+    """Call provider-neutral status check (correctly unwrapping RunPod/Lambda dicts)."""
     try:
-        # RunPod: check pod status
+        # RunPod-specific pod check returns a dict {"id": ..., "desiredStatus": ...}
         if hasattr(provider, "get_pod_status"):
-            status = await provider.get_pod_status(instance_id)
-            if status in ("RUNNING", "running"):
+            raw = await provider.get_pod_status(instance_id)
+            if isinstance(raw, dict):
+                if raw.get("error"):
+                    err_l = str(raw["error"]).lower()
+                    return "not_found" if ("not found" in err_l or "404" in err_l) else "error"
+                desired = str(raw.get("desiredStatus") or raw.get("status") or "").upper()
+                if desired in ("RUNNING", "CREATED", "STARTING"):
+                    return "running"
+                if desired in ("EXITED", "TERMINATED", "DEAD", "STOPPED"):
+                    return "terminated"
+                return "not_found" if desired in ("", "UNKNOWN") else "terminated"
+            status = str(raw or "").lower()
+            return "running" if status == "running" else "terminated"
+
+        # Provider-neutral get_instance_status (BaseGPUProvider / Lambda / AWS / GCP / Azure / CoreWeave)
+        if hasattr(provider, "get_instance_status"):
+            raw = await provider.get_instance_status(instance_id)
+            if isinstance(raw, dict):
+                st = str(raw.get("status") or raw.get("desiredStatus") or "unknown").lower()
+            else:
+                st = str(raw or "unknown").lower()
+            if st in ("running", "active", "pending", "booting"):
                 return "running"
-            if status in ("EXITED", "TERMINATED", "DEAD", None, ""):
-                return "terminated"
-            return "terminated"
-        # Generic: try terminate (idempotent) and treat as not_found
+            if st in ("terminated", "not_found", "exited", "dead", "stopped", "deleted"):
+                return st if st in ("terminated", "not_found") else "terminated"
+            return st if st in ("unknown", "error") else "not_found"
+
         return "not_found"
     except Exception:
         return "error"

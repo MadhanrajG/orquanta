@@ -101,7 +101,7 @@ def run_alembic_and_roundtrip(pg_url: str, skip_celery: bool, timeout: int) -> d
         }
     engine.dispose()
 
-    required_tables = {"jobs", "job_events", "outbox_events", "audit_log", "users", "organizations"}
+    required_tables = {"jobs", "job_events", "outbox_events", "audit_log", "users", "organizations", "metering_ledger", "wizard_sessions"}
     missing = sorted(required_tables - tables)
     result: dict[str, Any] = {
         "alembic_head": True,

@@ -10,13 +10,13 @@
 
 export const BRAND = {
  name: "OrQuanta",
- fullName: "OrQuanta Agentic",
- version: "1.0.0",
- tagline: "Orchestrate. Optimize. Evolve.",
- taglineParts: ["Orchestrate.", "Optimize.", "Evolve."],
+ fullName: "OrQuanta",
+ version: "2.0.0",
+ tagline: "THE INTELLIGENCE INFRASTRUCTURE FOR THE AI ERA.",
+ taglineParts: ["GPU Cloud.", "Model Inference.", "Agentic Orchestration."],
  description:
- "The first Agentic AI Cloud GPU platform that autonomously orchestrates, " +
- "optimizes and heals your GPU workloads across AWS, GCP, Azure and CoreWeave.",
+ "Enterprise AI infrastructure and orchestration platform unifying multi-cloud GPU capacity, " +
+ "OpenAI-compatible inference, and governed autonomous AI agents.",
  email: "hello@orquanta.com",
  website: "https://orquanta.com",
  apiBase: "",
@@ -28,32 +28,37 @@ export const BRAND = {
 
 export const COLORS = {
  // --- Brand Colors -------------------------------------------
- primary: "#7C6BF0", // Intelligent Lavender - CTAs, links, active states
- secondary: "#0C1A3A", // Deep Navy - headings, sidebar
+ primary: "#8B7CF6", // OrQuanta Lavender - primary interaction accent
+ primaryHover: "#7665E8",
+ primarySoft: "#F1EDFF",
+ emerald: "#159B65", // Emerald inspired by official OrQuanta emblem
+ silver: "#B9C1CB",
+ secondary: "#151922", // Deep Ink Primary
 
  // --- Backgrounds --------------------------------------------
- background: "#F8FAFC", // Off-White Canvas - page background
- surface: "#FFFFFF", // White - cards, panels
- surfaceAlt: "#F1F5F9", // Slightly gray - alt surface
- border: "#E2E8F0", // Light borders
+ white: "#FFFFFF",
+ background: "#F7F8FA", // White-first Canvas
+ surface: "#FFFFFF", // Pure White cards & panels
+ surfaceAlt: "#F1F3F6", // Light grey secondary surface
+ border: "#E4E7EC", // Hairline border
 
  // --- Semantic Colors -----------------------------------------
- success: "#10B981", // Telemetry Green - healthy, online
- warning: "#F59E0B", // Telemetry Amber - cost alerts
- error: "#EF4444", // Telemetry Red - failures, critical
- info: "#7C6BF0", // Same as primary
+ success: "#159B65",
+ warning: "#B4690E",
+ error: "#C93B3B",
+ info: "#2F6CC4",
 
  // --- Text ----------------------------------------------------
- textPrimary: "#0F172A",
- textSecondary: "#475569",
- textMuted: "#94A3B8",
+ textPrimary: "#151922",
+ textSecondary: "#657080",
+ textMuted: "#7C8798",
  textInverse: "#FFFFFF",
 
  // --- GPU Provider Colors (for charts) ------------------------
  aws: "#FF9900",
  gcp: "#4285F4",
- azure: "#00D4FF",
- coreweave: "#A78BFA",
+ azure: "#0EA5E9",
+ coreweave: "#8B7CF6",
 };
 
 export const GRADIENTS = {

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { motion } from 'framer-motion'
-import { Send, Loader, Cpu, DollarSign, Clock, CheckCircle, AlertCircle, Sparkles, Brain, Shield, Calendar, FileText, Check, Activity, ChevronRight } from 'lucide-react'
+import { Send, Loader, Cpu, DollarSign, Clock, CheckCircle, AlertCircle, Sparkles, Brain, Shield, Calendar, FileText, Check, Activity, ChevronRight, Server, Target } from 'lucide-react'
 import { useNavigate, useLocation } from'react-router-dom'
 
 import { useAuth } from'../App.jsx'
@@ -706,10 +706,12 @@ function GoalHistory({ token, refreshKey }) {
 
   if (loading) return null
   if (goals.length === 0) return (
-    <div className="glass-card p-6 text-center" style={{ borderStyle: 'dashed', borderColor: 'rgba(124,107,240,0.20)' }}>
-      <div style={{ fontSize: 32, marginBottom: 8, opacity: 0.5 }}>""</div>
-      <p className="text-sm font-semibold" style={{ color: '#0F172A' }}>No goals submitted yet</p>
-      <p className="text-xs mt-1" style={{ color: '#94A3B8' }}>Submit your first goal above and agents will start working immediately.</p>
+    <div className="glass-card p-6 text-center" style={{ borderStyle: 'dashed', borderColor: 'rgba(139,124,246,0.28)' }}>
+      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10, color: '#8B7CF6' }}>
+        <Target size={28} />
+      </div>
+      <p className="text-sm font-semibold" style={{ color: '#151922' }}>No goals submitted yet</p>
+      <p className="text-xs mt-1" style={{ color: '#657080' }}>Submit your first goal above and agents will start working immediately.</p>
     </div>
   )
 

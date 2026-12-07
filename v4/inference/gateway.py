@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Optional
 
@@ -94,8 +95,10 @@ def _record_inference_audit(
     cost_usd: float = 0.0,
     outcome: str = "success",
     stream: bool = False,
+    total_tokens: int = 0,
+    request_id: str | None = None,
 ) -> None:
-    """Record inference execution in SafetyGovernor audit trail without leaking secrets."""
+    """Record inference execution in SafetyGovernor audit trail and metering ledger without leaking secrets."""
     try:
         from ..agents.safety_governor import get_governor
 
@@ -117,6 +120,26 @@ def _record_inference_audit(
             outcome=outcome,
             organization_id=(tenant or {}).get("org_id"),
         )
+    except Exception:
+        pass
+    try:
+        org_id = (tenant or {}).get("org_id")
+        if org_id and outcome == "success":
+            from ..database.persistence import record_metering_event
+            idem = f"inf:{request_id or uuid.uuid4().hex}"
+            record_metering_event(
+                organization_id=org_id,
+                user_id=(tenant or {}).get("user_id") or "",
+                idempotency_key=idem,
+                resource_type="inference_tokens",
+                resource_id=request_id or model_id,
+                provider=provider,
+                quantity=float(total_tokens or 0),
+                unit="tokens",
+                provider_cost_usd=float(cost_usd or 0.0),
+                customer_cost_usd=float(cost_usd or 0.0),
+                metadata={"model_id": model_id, "stream": stream},
+            )
     except Exception:
         pass
 
@@ -1237,7 +1260,16 @@ async def route_inference_request(
             "success",
             latency_s=(elapsed_ms / 1000.0) if elapsed_ms else None,
         )
-        _record_inference_audit(model_id, provider, tenant, cost_usd=cost, outcome="success", stream=False)
+        _record_inference_audit(
+            model_id,
+            provider,
+            tenant,
+            cost_usd=cost,
+            outcome="success",
+            stream=False,
+            total_tokens=int(usage.get("total_tokens", input_tokens + output_tokens) or 0),
+            request_id=result.get("id"),
+        )
         return result
 
     # Legacy path: direct _call_openai_compat (no adapter registered for provider)

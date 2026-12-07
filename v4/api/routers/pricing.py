@@ -60,13 +60,14 @@ class GpuListing:
     tags:           list[str]   # ["NVLink", "InfiniBand", "PCIe"]
     is_live:        bool = True
     data_source:    str = "live_api"
+    currency:       str = "USD"
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        d["price_per_hr_fmt"]  = f"${self.price_per_hr:.3f}/hr"
-        d["cost_8hr_fmt"]      = f"${self.price_per_hr * 8:.2f} / 8hr"
-        d["cost_day_fmt"]      = f"${self.price_per_hr * 24:.2f}/day"
-        d["value_score"] = round(self.gpu_count * self.vram_gb / max(self.price_per_hr, 0.01), 1)
+        d["price_per_hr_fmt"]  = f"${self.price_per_hr:.3f}/hr" if self.price_per_hr is not None else "Pricing unavailable"
+        d["cost_8hr_fmt"]      = f"${self.price_per_hr * 8:.2f} / 8hr" if self.price_per_hr is not None else "—"
+        d["cost_day_fmt"]      = f"${self.price_per_hr * 24:.2f}/day" if self.price_per_hr is not None else "—"
+        d["value_score"] = round(self.gpu_count * self.vram_gb / max(self.price_per_hr or 0.01, 0.01), 1)
         return d
 
 
@@ -322,6 +323,7 @@ async def _get_listings() -> list[dict]:
 
 # --- Routes -------------------------------------------------------------------
 
+@router.get("")
 @router.get("/")
 async def get_pricing(
     gpu_type:  str | None = Query(None, description="Filter by GPU model keyword, e.g. 'a100', 'h100', '4090'"),
@@ -349,16 +351,23 @@ async def get_pricing(
 
     live_count = sum(1 for l in listings if l.get("is_live"))
     ref_count = len(listings) - live_count
+    cache_age = round(time.time() - _cache_ts, 1) if _cache_ts else None
+    updated_at = datetime.fromtimestamp(_cache_ts, tz=timezone.utc).isoformat() if _cache_ts else None
+    enriched = [
+        {**l, "last_updated": l.get("last_updated") or updated_at, "currency": l.get("currency", "USD")}
+        for l in listings[:limit]
+    ]
     return JSONResponse({
-        "updated_at":        datetime.fromtimestamp(_cache_ts, tz=timezone.utc).isoformat() if _cache_ts else None,
-        "cache_age_sec":     round(time.time() - _cache_ts, 1),
-        "providers_polled":  list({l["provider"] for l in listings}),
-        "total_listings":    len(listings),
-        "live_listings_count": live_count,
+        "updated_at":               updated_at,
+        "cache_age_sec":            cache_age,
+        "is_stale":                 bool(cache_age is not None and cache_age > 300),
+        "providers_polled":         list({l["provider"] for l in listings}),
+        "total_listings":           len(listings),
+        "live_listings_count":      live_count,
         "reference_listings_count": ref_count,
-        "has_live_pricing":  live_count > 0,
-        "listings":          listings[:limit],
-        "orquanta_tip":      "Submit a goal at /api/v1/goals  -  OrQuanta picks the cheapest available GPU automatically.",
+        "has_live_pricing":         live_count > 0,
+        "listings":                 enriched,
+        "orquanta_tip":             "Submit a goal at /api/v1/goals  -  OrQuanta picks the cheapest available GPU automatically.",
     })
 
 
@@ -413,6 +422,22 @@ async def get_provider_health():
         "cache_ttl_sec": _CACHE_TTL,
         "last_refresh":  datetime.fromtimestamp(_cache_ts, tz=timezone.utc).isoformat() if _cache_ts else None,
     })
+
+
+@router.get("/capabilities", summary="Truthful 8-state GPU provider capability matrix")
+async def get_pricing_capabilities():
+    """Return non-secret capability & pricing readiness status for all 6 advertised GPU providers."""
+    from ...providers.capability_registry import build_provider_capability_registry
+
+    live_set = {l["provider"] for l in _cache_data if l.get("is_live")}
+    ref_set = {l["provider"] for l in _cache_data if not l.get("is_live")}
+    return JSONResponse(
+        build_provider_capability_registry(
+            pricing_health=dict(_provider_health),
+            live_pricing_providers=live_set,
+            reference_pricing_providers=ref_set,
+        )
+    )
 
 
 @router.get("/live")

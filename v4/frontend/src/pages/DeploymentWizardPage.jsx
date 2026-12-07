@@ -533,8 +533,8 @@ function SelectField({ label, value, onChange, options }) {
 // ─── Shared styles ────────────────────────────────────────────────────────────
 
 const inputStyle = {
-  width: '100%', background: '#1E293B', border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 7, color: '#F1F5F9', fontSize: 13, padding: '8px 12px', boxSizing: 'border-box',
+  width: '100%', background: '#FFFFFF', border: '1px solid #CFD5DF',
+  borderRadius: 8, color: '#151922', fontSize: 13, padding: '9px 12px', boxSizing: 'border-box',
 }
 const rowStyle = {
   display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
@@ -551,8 +551,8 @@ const codeStyle = {
   borderRadius: 6, padding: '7px 10px', fontSize: 12, color: '#94A3B8', overflowX: 'auto',
 }
 const iconBtnStyle = {
-  background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.09)',
-  borderRadius: 6, padding: '7px 10px', cursor: 'pointer', color: '#94A3B8',
+  background: '#F7F8FA', border: '1px solid #E4E7EC',
+  borderRadius: 6, padding: '7px 10px', cursor: 'pointer', color: '#657080',
   display: 'flex', alignItems: 'center',
 }
 const btnStyle = (bg, color) => ({

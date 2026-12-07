@@ -208,6 +208,9 @@ jobs:
           #   paramiko 3.5.0:  PYSEC-2026-2858 (SSH job runner)
           pip-audit -r v4/requirements.txt --progress-spinner off             --ignore-vuln PYSEC-2026-3813 --ignore-vuln PYSEC-2026-3814             --ignore-vuln PYSEC-2026-3815 --ignore-vuln PYSEC-2026-2858
 
+      - name: Aggregated security gate (A2 — fail if pip-audit missing/failing)
+        run: python -m v4.ops.security_scan --require pip-audit --json
+
   # ─── 5. Frontend build + npm audit ───────────────────────────────────────────
   frontend:
     name: Frontend Build + npm audit

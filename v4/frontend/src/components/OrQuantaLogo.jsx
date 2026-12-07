@@ -1,232 +1,125 @@
-import React, { useState } from'react';
-import { motion } from 'framer-motion';
-
 /**
- * OrQuantaLogo - SVG Logo Component
- * ===================================
- * Stylized OQ monogram with quantum orbit ring.
- * Gradient: Quantum Blue (#0091FF) Deep Purple (#7B2FFF)
+ * OrQuantaLogo — Official OrQuanta brand mark and lockup component.
  *
- * Props:
- * size -'sm'|'md'|'lg'|'xl' (default:'md')
- * variant -'full'|'icon'|'wordmark' (default:'full')
- * animated - bool: pulse on hover (default: true)
- * className - extra CSS classes
- * style - inline style override
- *
- * Usage:
- * <OrQuantaLogo />
- * <OrQuantaLogo size="lg" variant="icon" />
- * <OrQuantaLogo size="xl" variant="full" animated={false} />
+ * Uses the official OrQuanta emblem derived from the attached master artwork
+ * (public/brand/orquanta-emblem.png & orquanta-emblem-dark.png, sourced from
+ * public/brand/orquanta-new-logo-source.jpg) paired with typographic lockups
+ * tailored for light-first enterprise surfaces and dark technical panels.
  */
+const BASE = import.meta.env.BASE_URL || '/app/'
 
-const SIZES = {
- sm: { icon: 28, fontSize:'1rem', letterSpacing:'0.02em' },
- md: { icon: 40, fontSize:'1.375rem', letterSpacing:'0.02em' },
- lg: { icon: 56, fontSize:'1.875rem', letterSpacing:'0.02em' },
- xl: { icon: 80, fontSize:'2.5rem', letterSpacing:'0.02em' },
-};
+function assetUrl(rel) {
+  return `${BASE}${rel}`.replace(/\/{2,}/g, '/')
+}
 
-const GRADIENT_ID_PREFIX ='orquanta-logo-grad';
-let instanceId = 0;
+const SIZE_MAP = {
+  xs: 24,
+  sm: 28,
+  md: 36,
+  lg: 48,
+  xl: 64,
+}
 
-const OrQuantaLogo = ({
- size ='md',
- variant ='full',
- animated = true,
- className ='',
- style = {},
-}) => {
- const [hovered, setHovered] = useState(false);
- const { icon: iconSize, fontSize, letterSpacing } = SIZES[size] || SIZES.md;
- const gradId = `${GRADIENT_ID_PREFIX}-${React.useId ? React.useId() : ++instanceId}`;
+export function OrQuantaLogo({
+  variant = 'full', // 'full' | 'emblem' | 'icon' | 'mark' | 'wordmark' | 'compact'
+  size = 36,
+  onDark = false,
+  tone, // 'light' | 'dark' (overrides onDark when provided)
+  subtitle = false, // true | string
+  className = '',
+  style = {},
+}) {
+  const px = typeof size === 'number' ? size : (SIZE_MAP[size] || 36)
+  const darkSurface = tone ? tone === 'dark' : Boolean(onDark)
+  const emblemOnly = variant === 'emblem' || variant === 'icon' || variant === 'mark'
+  const wordmarkOnly = variant === 'wordmark'
+  const compact = variant === 'compact'
 
- const pulseStyle = animated && hovered
- ? { filter:'drop-shadow(0 0 12px rgba(0, 212, 255, 0.6))' }
- : { filter:'drop-shadow(0 0 4px rgba(0, 212, 255, 0.2))' };
+  const emblemSrc = assetUrl(
+    darkSurface ? 'brand/orquanta-emblem-dark.png' : 'brand/orquanta-emblem.png'
+  )
 
- const orbitStyle = {
- transition: animated ?'transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1)' :'none',
- transformOrigin:'50% 50%',
- transform: hovered ?'rotate(30deg) scale(1.05)' :'rotate(0deg) scale(1)',
- };
+  const textColor = darkSurface ? '#FFFFFF' : '#151922'
+  const subColor = darkSurface ? '#B9C1CB' : '#657080'
 
- const OQIcon = () => (
- <svg
- width={iconSize}
- height={iconSize}
- viewBox="0 0 80 80"
- fill="none"
- xmlns="http://www.w3.org/2000/svg"
- style={{ ...pulseStyle, transition:'filter 0.3s ease', flexShrink: 0 }}
- aria-label="OrQuanta logo"
- >
- <defs>
- {/* Primary gradient: Quantum Blue Deep Purple */}
- <linearGradient id={`${gradId}-main`} x1="0%" y1="0%" x2="100%" y2="100%">
- <stop offset="0%" stopColor="#0091FF" />
- <stop offset="100%" stopColor="#7B2FFF" />
- </linearGradient>
- {/* Orbit ring gradient */}
- <linearGradient id={`${gradId}-ring`} x1="0%" y1="0%" x2="100%" y2="100%">
- <stop offset="0%" stopColor="#0091FF" stopOpacity="0.8" />
- <stop offset="50%" stopColor="#7B2FFF" stopOpacity="0.4" />
- <stop offset="100%" stopColor="#0091FF" stopOpacity="0.1" />
- </linearGradient>
- {/* Background circle gradient */}
- <radialGradient id={`${gradId}-bg`} cx="50%" cy="50%" r="50%">
- <stop offset="0%" stopColor="#0F1624" />
- <stop offset="100%" stopColor="#0A0B14" />
- </radialGradient>
- {/* Glow filter */}
- <filter id={`${gradId}-glow`} x="-20%" y="-20%" width="140%" height="140%">
- <feGaussianBlur stdDeviation="2.5" result="blur" />
- <feComposite in="SourceGraphic" in2="blur" operator="over" />
- </filter>
- </defs>
-
- {/* Background circle */}
- <circle cx="40" cy="40" r="38" fill={`url(#${gradId}-bg)`} stroke="#1E2A3A" strokeWidth="1" />
-
- {/* Quantum orbit ring */}
- <g style={orbitStyle}>
- <ellipse
- cx="40" cy="40" rx="32" ry="14"
- stroke={`url(#${gradId}-ring)`}
- strokeWidth="1.5"
- fill="none"
- transform="rotate(-30 40 40)"
- filter={`url(#${gradId}-glow)`}
- />
- {/* Orbit dot - represents quantum particle */}
- <circle
- cx="62" cy="34"
- r="3"
- fill="#0091FF"
- opacity="0.9"
- filter={`url(#${gradId}-glow)`}
- />
- </g>
-
- {/* OQ Monogram */}
- {/* "O" - outer ring with inner negative space */}
- <circle
- cx="32" cy="40" r="13"
- stroke={`url(#${gradId}-main)`}
- strokeWidth="5"
- fill="none"
- filter={`url(#${gradId}-glow)`}
- />
- {/* "O" lower-right notch (makes it distinctive) */}
- <line
- x1="41" y1="49"
- x2="46" y2="54"
- stroke={`url(#${gradId}-main)`}
- strokeWidth="5"
- strokeLinecap="round"
- />
-
- {/* "Q" - vertical bar and curve */}
- <path
- d="M50 27 L50 47 Q50 54 57 54 Q64 54 64 47 L64 34 Q64 27 57 27 Z"
- fill="none"
- stroke={`url(#${gradId}-main)`}
- strokeWidth="4.5"
- strokeLinejoin="round"
- filter={`url(#${gradId}-glow)`}
- />
- {/* "Q" diagonal tail */}
- <line
- x1="60" y1="50"
- x2="67" y2="57"
- stroke={`url(#${gradId}-main)`}
- strokeWidth="4.5"
- strokeLinecap="round"
- />
- </svg>
- );
-
- const wordmarkStyles = {
- display:'flex',
- alignItems:'center',
- gap: iconSize * 0.3 +'px',
- cursor:'default',
- userSelect:'none',
- textDecoration:'none',
- ...style,
- };
-
- const textStyles = {
- fontFamily: "'Space Grotesk','Inter', sans-serif",
- fontWeight: 700,
- fontSize,
- letterSpacing,
- background:'linear-gradient(135deg, #0091FF 0%, #7B2FFF 100%)',
- WebkitBackgroundClip:'text',
- WebkitTextFillColor:'transparent',
- backgroundClip:'text',
- lineHeight: 1,
- transition: animated ?'filter 0.3s ease' :'none',
- filter: hovered && animated ?'brightness(1.15)' :'brightness(1)',
- };
-
- if (variant ==='icon') {
   return (
-  <motion.div
-  className={className}
-  style={{ display:'inline-flex', ...style }}
-  onMouseEnter={() => setHovered(true)}
-  onMouseLeave={() => setHovered(false)}
-  role="img"
-  aria-label="OrQuanta"
-  initial={{ opacity: 0, scale: 0.9 }}
-  animate={{ opacity: 1, scale: 1 }}
-  transition={{ duration: 0.4, ease: [0.25, 0.46, 0.45, 0.94] }}
-  whileHover={{ scale: 1.05 }}
-  >
-  <OQIcon />
-  </motion.div>
-  );
- }
+    <span
+      className={`oq-logo ${className}`.trim()}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: compact ? Math.max(7, Math.round(px * 0.24)) : Math.max(9, Math.round(px * 0.28)),
+        lineHeight: 1,
+        userSelect: 'none',
+        flexShrink: 0,
+        ...style,
+      }}
+    >
+      {!wordmarkOnly && (
+        <img
+          src={emblemSrc}
+          alt={emblemOnly ? 'OrQuanta' : 'OrQuanta emblem'}
+          width={px}
+          height={px}
+          decoding="async"
+          style={{
+            width: px,
+            height: px,
+            objectFit: 'contain',
+            display: 'block',
+            flexShrink: 0,
+          }}
+        />
+      )}
+      {!emblemOnly && (
+        <span
+          style={{
+            display: 'inline-flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            gap: subtitle ? 2 : 0,
+          }}
+        >
+          <span
+            style={{
+              fontFamily: "var(--oq-font-display, 'Space Grotesk', Inter, system-ui, sans-serif)",
+              fontWeight: 700,
+              fontSize: compact
+                ? Math.max(14, Math.round(px * 0.44))
+                : Math.max(15, Math.round(px * 0.48)),
+              letterSpacing: '0.07em',
+              color: textColor,
+              lineHeight: 1.05,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            ORQUANTA
+          </span>
+          {subtitle && (
+            <span
+              style={{
+                fontFamily: "var(--oq-font-sans, 'Inter', system-ui, sans-serif)",
+                fontWeight: 600,
+                fontSize: Math.max(9, Math.round(px * 0.2)),
+                letterSpacing: '0.14em',
+                textTransform: 'uppercase',
+                color: subColor,
+                lineHeight: 1,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {typeof subtitle === 'string' ? subtitle : 'AI Infrastructure'}
+            </span>
+          )}
+        </span>
+      )}
+    </span>
+  )
+}
 
- if (variant ==='wordmark') {
- return (
- <div
- className={className}
- style={wordmarkStyles}
- onMouseEnter={() => setHovered(true)}
- onMouseLeave={() => setHovered(false)}
- >
- <span style={textStyles}>OrQuanta</span>
- </div>
- );
- }
+export const OrQuantaLogoSm = (props) => <OrQuantaLogo size="sm" {...props} />
+export const OrQuantaLogoMd = (props) => <OrQuantaLogo size="md" {...props} />
+export const OrQuantaLogoLg = (props) => <OrQuantaLogo size="lg" {...props} />
+export const OrQuantaLogoXl = (props) => <OrQuantaLogo size="xl" {...props} />
 
- // Default:'full' - icon + wordmark
-  return (
-  <motion.div
-  className={className}
-  style={wordmarkStyles}
-  onMouseEnter={() => setHovered(true)}
-  onMouseLeave={() => setHovered(false)}
-  role="img"
-  aria-label="OrQuanta"
-  initial={{ opacity: 0, scale: 0.9 }}
-  animate={{ opacity: 1, scale: 1 }}
-  transition={{ duration: 0.4, ease: [0.25, 0.46, 0.45, 0.94] }}
-  whileHover={{ scale: 1.02 }}
-  >
-  <OQIcon />
-  <span style={textStyles}>OrQuanta</span>
-  </motion.div>
-  );
-};
-
-export default OrQuantaLogo;
-
-// Named size exports for convenience 
-
-export const OrQuantaLogoSm = (props) => <OrQuantaLogo size="sm" {...props} />;
-export const OrQuantaLogoMd = (props) => <OrQuantaLogo size="md" {...props} />;
-export const OrQuantaLogoLg = (props) => <OrQuantaLogo size="lg" {...props} />;
-export const OrQuantaLogoXl = (props) => <OrQuantaLogo size="xl" {...props} />;
+export default OrQuantaLogo

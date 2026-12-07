@@ -34,6 +34,9 @@ from .routers.vero import router as vero_router
 from .routers.nemoclaw import router as nemoclaw_router
 from .routers.uix import router as uix_router
 from .routers.oauth import router as oauth_router
+from .routers.oidc_sso import router as oidc_sso_router
+from .routers.privacy import router as privacy_router
+from .routers.support import router as support_router
 from .routers.api_keys import router as api_keys_router
 from .routers.byok import router as byok_router
 from .routers.rag import router as rag_router
@@ -49,6 +52,7 @@ from .middleware.auth import (
     authenticate_user, create_access_token, register_user, get_current_user,
     decode_token, revoke_access_token,
 )
+from .middleware.rate_limit import rate_limit_dependency
 from .models.schemas import (
     HealthResponse, LoginRequest, RegisterRequest, TokenResponse
 )
@@ -515,6 +519,14 @@ except Exception as _e:
     import logging as _l
     _l.getLogger("orquanta.main").warning(f"[Phase5A] OTel setup failed (non-fatal): {_e}")
 
+# ── Sentry error reporting (optional, fail-safe) ──────────────────────────────
+try:
+    from v4.observability.sentry import init_sentry as _init_sentry
+    _init_sentry()
+except Exception as _e:
+    import logging as _l
+    _l.getLogger("orquanta.main").warning(f"[Sentry] setup failed (non-fatal): {_e}")
+
 
 # Register LAST -> runs OUTERMOST (executes before anything else, wraps all responses)
 app.add_middleware(SecurityHeadersMiddleware)
@@ -913,15 +925,19 @@ async def register_page():
 
 @app.post("/auth/register", tags=["Auth"], summary="Register a new user", status_code=201)
 async def register(req: RegisterRequest):
-    """Create a new OrQuanta user account."""
+    """Create a new OrQuanta user account and trigger an email verification link."""
     try:
         user = register_user(email=req.email, password=req.password, name=req.name)
         token = create_access_token(user["id"], user["email"], user["role"], user.get("organization_id"))
+        verify_sent = _dispatch_verification_email(user["email"], user["id"])
         return JSONResponse(status_code=201, content={
             "user_id": user["id"],
             "email": user["email"],
             "access_token": token,
             "token_type": "bearer",
+            "email_verified": False,
+            "verification_email_sent": bool(verify_sent.get("sent")),
+            "verification_required": os.getenv("REQUIRE_EMAIL_VERIFICATION", "false").lower() == "true",
         })
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
@@ -954,6 +970,12 @@ async def login(req: LoginRequest, request: Request):
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
             content={"error": "Invalid email or password."},
+        )
+
+    if os.getenv("REQUIRE_EMAIL_VERIFICATION", "false").lower() == "true" and not user.get("email_verified"):
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"error": "Please verify your email address before signing in."},
         )
 
     login_limiter.record_success(ip, req.email)
@@ -1088,14 +1110,27 @@ async def get_me(current_user: dict = Depends(get_current_user)):
     conn = _get_db()
     row = None
     try:
-        sql = f"SELECT id, email, name, role, organization_id FROM users WHERE email = {ph}"
+        sql = f"SELECT id, email, name, role, organization_id, email_verified, email_verified_at FROM users WHERE email = {ph}"
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute(sql, (current_user["email"].lower(),))
+            try:
+                cur.execute(sql, (current_user["email"].lower(),))
+            except Exception:
+                conn.rollback()
+                cur.execute(
+                    f"SELECT id, email, name, role, organization_id FROM users WHERE email = {ph}",
+                    (current_user["email"].lower(),),
+                )
             row = cur.fetchone()
             cur.close()
         else:
-            row = conn.execute(sql, (current_user["email"].lower(),)).fetchone()
+            try:
+                row = conn.execute(sql, (current_user["email"].lower(),)).fetchone()
+            except Exception:
+                row = conn.execute(
+                    f"SELECT id, email, name, role, organization_id FROM users WHERE email = {ph}",
+                    (current_user["email"].lower(),),
+                ).fetchone()
     finally:
         conn.close()
     if row:
@@ -1106,6 +1141,8 @@ async def get_me(current_user: dict = Depends(get_current_user)):
             "name": d.get("name") or "",
             "role": d.get("role", "member"),
             "organization_id": d.get("organization_id"),
+            "email_verified": bool(d.get("email_verified", False)),
+            "email_verified_at": d.get("email_verified_at"),
         }
     return {
         "id": current_user.get("sub"),
@@ -1113,6 +1150,8 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         "name": "",
         "role": current_user.get("role", "member"),
         "organization_id": current_user.get("org_id"),
+        "email_verified": False,
+        "email_verified_at": None,
     }
 
 
@@ -1176,46 +1215,209 @@ async def forgot_password(req: _ForgotPasswordRequest):
             "pwf": _password_fingerprint(row["hashed_password"]),
         }
         reset_token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
-        frontend_url = os.getenv("FRONTEND_URL", "https://orquanta.com")
-        reset_url = f"{frontend_url}/forgot-password?token={reset_token}"
+        frontend_url = os.getenv("FRONTEND_URL", "https://orquanta.com").rstrip("/")
+        console_url = (os.getenv("CONSOLE_URL") or f"{frontend_url}/app").rstrip("/")
+        reset_url = f"{console_url}/forgot-password?token={reset_token}"
         logger.info(f"[PASSWORD RESET] Reset link generated for: {req.email}")
         logger.debug(f"[PASSWORD RESET] URL={reset_url}")  # DEBUG only - never INFO in production
 
-        smtp_host = os.getenv("SMTP_HOST", "")
-        if smtp_host:
-            try:
-                import smtplib, email.mime.text as _mt, email.mime.multipart as _mm
-                smtp_port = int(os.getenv("SMTP_PORT", "587"))
-                smtp_user = os.getenv("SMTP_USER", "")
-                smtp_pass = os.getenv("SMTP_PASS", "")
-                smtp_from = os.getenv("SMTP_FROM", smtp_user)
-                msg = _mm.MIMEMultipart("alternative")
-                msg["Subject"] = "Reset your OrQuanta password"
-                msg["From"] = smtp_from
-                msg["To"] = req.email
-                html_body = (
-                    "<html><body style='font-family:sans-serif;padding:32px;'>"
-                    "<h2 style='color:#7B2FFF;'>OrQuanta Password Reset</h2>"
-                    "<p>Click below to reset your password. Expires in <strong>1 hour</strong>.</p>"
-                    f"<a href='{reset_url}' style='display:inline-block;padding:12px 24px;"
-                    "background:linear-gradient(135deg,#7B2FFF,#0091FF);color:#fff;"
-                    "text-decoration:none;border-radius:8px;font-weight:700;'>Reset Password</a>"
-                    "<p style='margin-top:24px;color:#94A3B8;font-size:12px;'>"
-                    "If you did not request this, ignore this email.</p></body></html>"
-                )
-                msg.attach(_mt.MIMEText(html_body, "html"))
-                with smtplib.SMTP(smtp_host, smtp_port) as s:
-                    s.ehlo(); s.starttls(); s.login(smtp_user, smtp_pass)
-                    s.sendmail(smtp_from, [req.email], msg.as_string())
-                logger.info(f"[PASSWORD RESET] Email delivered to {req.email}")
-            except Exception as smtp_err:
-                logger.warning(f"[PASSWORD RESET] SMTP failed: {smtp_err}")
+        html_body = (
+            "<html><body style='font-family:sans-serif;padding:32px;'>"
+            "<h2 style='color:#7665E8;'>OrQuanta Password Reset</h2>"
+            "<p>Click below to reset your password. Expires in <strong>1 hour</strong>.</p>"
+            f"<a href='{reset_url}' style='display:inline-block;padding:12px 24px;"
+            "background:linear-gradient(135deg,#8B7CF6,#7665E8);color:#fff;"
+            "text-decoration:none;border-radius:8px;font-weight:700;'>Reset Password</a>"
+            "<p style='margin-top:24px;color:#657080;font-size:12px;'>"
+            "If you did not request this, ignore this email.</p></body></html>"
+        )
+        _send_transactional_email(req.email, "Reset your OrQuanta password", html_body)
 
     # Always 200 — prevents email enumeration
     return {"success": True, "message": "If that email is registered, a reset link has been sent."}
 
 
 _RESET_AUDIENCE = "orquanta-password-reset"
+_EMAIL_VERIFY_AUDIENCE = "orquanta-email-verify"
+
+
+def _send_transactional_email(to_email: str, subject: str, html_body: str) -> dict[str, Any]:
+    """Send transactional email via configured SMTP_HOST or SENDGRID_API_KEY (non-fatal)."""
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    if smtp_host:
+        try:
+            import smtplib
+            import email.mime.text as _mt
+            import email.mime.multipart as _mm
+
+            smtp_port = int(os.getenv("SMTP_PORT", "587"))
+            smtp_user = os.getenv("SMTP_USER", "")
+            smtp_pass = os.getenv("SMTP_PASS", "")
+            smtp_from = os.getenv("SMTP_FROM", smtp_user or "noreply@orquanta.com")
+            msg = _mm.MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = smtp_from
+            msg["To"] = to_email
+            msg.attach(_mt.MIMEText(html_body, "html"))
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as s:
+                s.ehlo()
+                s.starttls()
+                if smtp_user:
+                    s.login(smtp_user, smtp_pass)
+                s.sendmail(smtp_from, [to_email], msg.as_string())
+            logger.info("[EMAIL] Delivered via SMTP (%s) to %s", subject, to_email)
+            return {"sent": True, "channel": "smtp"}
+        except Exception as smtp_err:
+            logger.warning(f"[EMAIL] SMTP delivery failed: {smtp_err}")
+
+    sg_key = os.getenv("SENDGRID_API_KEY", "").strip()
+    if sg_key:
+        try:
+            import httpx
+
+            sg_from = os.getenv("ALERT_EMAIL_FROM", "noreply@orquanta.com")
+            with httpx.Client(timeout=10.0) as hc:
+                resp = hc.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {sg_key}", "Content-Type": "application/json"},
+                    json={
+                        "personalizations": [{"to": [{"email": to_email}]}],
+                        "from": {"email": sg_from, "name": "OrQuanta"},
+                        "subject": subject,
+                        "content": [{"type": "text/html", "value": html_body}],
+                    },
+                )
+                if 200 <= resp.status_code < 300:
+                    logger.info("[EMAIL] Delivered via SendGrid (%s) to %s", subject, to_email)
+                    return {"sent": True, "channel": "sendgrid"}
+                logger.warning(f"[EMAIL] SendGrid HTTP {resp.status_code}")
+        except Exception as sg_err:
+            logger.warning(f"[EMAIL] SendGrid delivery failed: {sg_err}")
+
+    return {"sent": False, "channel": "none"}
+
+
+def _issue_verification_token(email: str, user_id: str) -> str:
+    from .middleware.auth import JWT_SECRET, JWT_ALGORITHM
+    import jwt
+    import secrets as _sec
+
+    payload = {
+        "sub": email.lower(),
+        "uid": user_id,
+        "type": "email_verify",
+        "iss": "orquanta-v4",
+        "aud": _EMAIL_VERIFY_AUDIENCE,
+        "iat": datetime.now(timezone.utc),
+        "exp": datetime.now(timezone.utc) + timedelta(hours=24),
+        "jti": _sec.token_hex(16),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _dispatch_verification_email(email: str, user_id: str) -> dict[str, Any]:
+    token = _issue_verification_token(email, user_id)
+    frontend_url = os.getenv("FRONTEND_URL", "https://orquanta.com").rstrip("/")
+    console_url = (os.getenv("CONSOLE_URL") or f"{frontend_url}/app").rstrip("/")
+    verify_url = f"{console_url}/verify-email?token={token}"
+    html_body = (
+        "<html><body style='font-family:sans-serif;padding:32px;'>"
+        "<h2 style='color:#159B65;'>Verify your OrQuanta email</h2>"
+        "<p>Confirm your email address to activate full organization controls. Link expires in <strong>24 hours</strong>.</p>"
+        f"<a href='{verify_url}' style='display:inline-block;padding:12px 24px;"
+        "background:#8B7CF6;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;'>Verify Email</a>"
+        "</body></html>"
+    )
+    return _send_transactional_email(email, "Verify your OrQuanta email address", html_body)
+
+
+class _VerifyEmailRequest(_BaseModel):
+    token: str
+
+
+def _apply_email_verification(token: str) -> dict[str, Any]:
+    from .middleware.auth import _get_db, _USE_PG, _ph, JWT_SECRET, JWT_ALGORITHM
+    from fastapi import HTTPException
+    import jwt
+
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            audience=_EMAIL_VERIFY_AUDIENCE,
+            issuer="orquanta-v4",
+            options={"require": ["exp", "iat", "sub", "jti", "aud", "iss"]},
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=400, detail="Verification link has expired. Request a new one.")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=400, detail="Invalid verification token.")
+
+    if payload.get("type") != "email_verify" or not payload.get("sub"):
+        raise HTTPException(status_code=400, detail="Invalid verification token.")
+
+    email = str(payload["sub"]).lower()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    ph = _ph()
+    conn = _get_db()
+    try:
+        sql = f"UPDATE users SET email_verified = {ph}, email_verified_at = {ph}, updated_at = {ph} WHERE email = {ph}"
+        params = (True, now_iso, now_iso, email)
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            affected = cur.rowcount
+            conn.commit()
+            cur.close()
+        else:
+            affected = conn.execute(sql, params).rowcount
+            conn.commit()
+    finally:
+        conn.close()
+
+    if affected == 0:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    return {"verified": True, "email": email, "verified_at": now_iso}
+
+
+@app.post("/auth/request-verification", tags=["Auth"], summary="Request email verification link")
+async def request_email_verification(
+    req: _ForgotPasswordRequest,
+    _: None = Depends(rate_limit_dependency),
+):
+    """Send an email verification link if the account exists (anti-enumeration 200)."""
+    from .middleware.auth import _get_db, _USE_PG, _ph
+
+    ph = _ph()
+    conn = _get_db()
+    row = None
+    try:
+        sql = f"SELECT id, email FROM users WHERE email = {ph}"
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(sql, (req.email.lower(),))
+            row = cur.fetchone()
+            cur.close()
+        else:
+            row = conn.execute(sql, (req.email.lower(),)).fetchone()
+    finally:
+        conn.close()
+
+    if row:
+        d = dict(row)
+        _dispatch_verification_email(d["email"], d["id"])
+    return {"success": True, "message": "If that email is registered, a verification link has been sent."}
+
+
+@app.post("/auth/verify-email", tags=["Auth"], summary="Verify email with signed token")
+async def verify_email_post(req: _VerifyEmailRequest):
+    return _apply_email_verification(req.token)
+
+
+@app.get("/auth/verify-email", tags=["Auth"], summary="Verify email via GET token link")
+async def verify_email_get(token: str):
+    return _apply_email_verification(token)
 
 
 def _password_fingerprint(hashed_password: str | None) -> str:
@@ -1575,7 +1777,10 @@ app.include_router(vero_router)     # /api/v1/vero -- Vero meta-agent
 app.include_router(nemoclaw_router) # /api/v1/nemoclaw -- NemoClaw cognitive layer
 app.include_router(uix_router)      # /api/v1/uix -- UIXAgent autonomous UI/UX diagnostics
 app.include_router(oauth_router)    # /auth/google + /auth/github -- OAuth2 SSO
+app.include_router(oidc_sso_router) # /auth/oidc/* -- enterprise OIDC SSO (PKCE)
 app.include_router(api_keys_router) # /api/v1/api-keys -- programmatic access keys
+app.include_router(privacy_router)  # /api/v1/privacy -- GDPR data-subject rights
+app.include_router(support_router)  # /api/v1/support -- Help Center ticket wiring
 app.include_router(byok_router)     # /api/v1/byok -- customer-owned provider credentials (BYOK)
 app.include_router(rag_router)      # /api/v1/rag -- document ingestion + RAG Q&A (Phase 6)
 # ── Phase 3: Inference Platform ──────────────────────────────────────────────
@@ -1735,8 +1940,13 @@ async def readiness_check():
 
 # Ã¢"â‚¬Ã¢"â‚¬Ã¢"â‚¬ # Serve built React frontend ─────────────────────────────────────────────────
 
-# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix
-_DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
+# FIX-9: Resolve from the v4/ root (two levels up from api/) - avoids double v4/ prefix.
+# This is module-location based, so it is independent of the process working
+# directory (repo root, foreign cwd, or the container's /app). An explicit
+# override (ORQUANTA_FRONTEND_DIST) supports non-standard build locations.
+_DIST_DIR = os.getenv("ORQUANTA_FRONTEND_DIST") or os.path.join(
+    os.path.dirname(__file__), "..", "frontend", "dist"
+)
 _DIST_DIR = os.path.abspath(_DIST_DIR)
 
 if os.path.isdir(_DIST_DIR):
@@ -1750,20 +1960,33 @@ if os.path.isdir(_DIST_DIR):
 
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)
-    async def serve_react_app(_path: str = ""):
+    async def serve_react_app(path: str = ""):
         """Serve the React SPA - index.html handles all client-side routes."""
-        # Don't serve React for API routes
-        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+        # Don't serve React for API routes. Match on the first path segment so
+        # API/auth/ws requests can never fall through to index.html.
+        _seg = (path or "").lstrip("/").split("/", 1)[0]
+        if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
+        # Serve real static files that live at the dist root (service worker,
+        # web manifest, PWA icons) so installability works behind the SPA
+        # fallback. The /app/ base prefix is stripped before resolving.
+        _rel = (path or "").lstrip("/")
+        if _rel.startswith("app/"):
+            _rel = _rel[len("app/"):]
+        if _rel:
+            _candidate = os.path.abspath(os.path.join(_DIST_DIR, _rel))
+            if os.path.commonpath([_DIST_DIR, _candidate]) == _DIST_DIR and os.path.isfile(_candidate):
+                return FileResponse(_candidate)
         return FileResponse(os.path.join(_DIST_DIR, "index.html"))
 else:
     # Frontend not built - tell developers clearly
     @app.get("/", include_in_schema=False)
     @app.get("/{path:path}", include_in_schema=False)
-    async def react_not_built(_path: str = ""):
+    async def react_not_built(path: str = ""):
         # Don't serve React for API routes
-        if _path.startswith(("api/", "auth/", "ws/", "v1/", "providers/", "health", "demo", "docs", "openapi.json", "metrics")):
+        _seg = (path or "").lstrip("/").split("/", 1)[0]
+        if _seg in {"api", "auth", "ws", "v1", "providers", "health", "demo", "docs", "metrics"} or (path or "").lstrip("/") == "openapi.json":
             from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="Not found")
         return HTMLResponse(

@@ -5,12 +5,16 @@ import { useAppStore } from './store'
 import { API } from './api'
 import {
     LayoutDashboard, Target, Server, DollarSign,
-    ScrollText, Cpu, Zap, LogOut, Menu, X, AlertTriangle, Leaf, Gift, BarChart2,
+    ScrollText, Zap, LogOut, Menu, X, AlertTriangle, Leaf, Gift, BarChart2,
     Settings, HelpCircle, Loader2, CreditCard, Globe, Brain, Wand2, Crown, Clock, TrendingUp, Layers, Store
 } from 'lucide-react'
+import OrQuantaLogo from './components/OrQuantaLogo.jsx'
 import { CommandPalette, ShortcutsModal, useCommandPalette } from './components/CommandPalette.jsx'
 import OnboardingWizard from './components/OnboardingWizard.jsx'
+import Toaster from './components/toast.jsx'
 import { DarkSidebar, Topbar } from './components/AppShell.jsx'
+import PwaLayer from './components/PwaLayer.jsx'
+import ConsentBanner from './components/ConsentBanner.jsx'
 import PlatformHome from './pages/PlatformHome.jsx'
 import Workspace from './pages/Workspace.jsx'
 import './theme.css'
@@ -176,8 +180,8 @@ function AuthProvider({ children }) {
         setToken(null); setUser(null)
         localStorage.removeItem('orquanta_token')
         localStorage.removeItem('orquanta_user')
-        // Navigate to landing page
-        window.location.href = '/'
+        // Navigate to landing page (respect the /app/ deployment base path)
+        window.location.href = import.meta.env.BASE_URL || '/'
     }
 
     useEffect(() => {
@@ -195,15 +199,25 @@ function AuthProvider({ children }) {
 
 /* "" Login Page "" */
 function LoginPage() {
-    const { login } = useAuth()
+    const { login, isAuth } = useAuth()
     const navigate = useNavigate()
-    const [mode, setMode] = useState('login')
+    const [mode, setMode] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const p = new URLSearchParams(window.location.search).get('mode')
+            if (p === 'register') return 'register'
+        }
+        return 'login'
+    })
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(false)
     const switchMode = (m) => { setMode(m); setError('') }
+
+    useEffect(() => {
+        if (isAuth) navigate('/dashboard')
+    }, [isAuth, navigate])
 
     const handleLogin = async (e) => {
         e.preventDefault(); setError(''); setLoading(true)
@@ -238,17 +252,16 @@ function LoginPage() {
         <div className="oq-auth">
             <div style={{ width: '100%', maxWidth: '440px', padding: '0 16px', position: 'relative', zIndex: 1 }}>
                 <div className="oq-auth-card oq-fade-up">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-                        <div style={{ width: 40, height: 40, borderRadius: 10, background: 'linear-gradient(150deg, var(--oq-accent), #6C5CE7)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                            <Cpu size={20} style={{ color: 'var(--oq-text-inverse)' }} />
-                        </div>
-                        <div>
-                            <div className="oq-display" style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--oq-text)' }}>OrQuanta</div>
-                            <div style={{ fontSize: 12, color: 'var(--oq-text-3)' }}>AI Infrastructure Platform</div>
-                        </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 22 }}>
+                        <Link to="/" aria-label="Back to OrQuanta homepage" style={{ textDecoration: 'none', display: 'inline-flex' }}>
+                            <OrQuantaLogo variant="full" size={38} />
+                        </Link>
+                        <Link to="/" style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--oq-text-2)', textDecoration: 'none' }}>
+                            Home
+                        </Link>
                     </div>
 
-                    <div className="oq-eyebrow" style={{ marginBottom: 10 }}>Open AI Infrastructure</div>
+                    <div className="oq-eyebrow" style={{ marginBottom: 10 }}>The Intelligence Infrastructure</div>
                     <h1 className="oq-page-title" style={{ fontSize: '1.375rem', marginBottom: 6 }}>
                         {mode === 'login' ? 'Welcome back' : 'Create your account'}
                     </h1>
@@ -330,8 +343,11 @@ function LoginPage() {
                         )}
                     </div>
                 </div>
-                <div style={{ marginTop: 18, textAlign: 'center', fontSize: 12, color: 'var(--oq-text-3)' }}>
-                    Open AI Infrastructure · Models, Inference, GPU Cloud &amp; Agents
+                <div style={{ marginTop: 18, textAlign: 'center', fontSize: 12, color: 'var(--oq-text-3)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span>Open AI Infrastructure · Models, Inference, GPU Cloud &amp; Agents</span>
+                    <a href="/" style={{ color: 'var(--oq-accent)', textDecoration: 'none', fontWeight: 500 }}>
+                        ← Return to OrQuanta homepage
+                    </a>
                 </div>
             </div>
         </div>
@@ -384,179 +400,8 @@ function CarbonTrackerPage() {
     )
 }
 
-/* "" Navigation Sidebar helper constants "" */
-const VeroIcon = () => <Crown size={16} style={{ minWidth: 16, flexShrink: 0 }} />
 
-/* "" Grouped nav structure "" */
-const NAV_GROUPS = [
-  {
-    label: 'Compute',
-    items: [
-      { to: '/', icon: LayoutDashboard, label: 'Dashboard', exact: true },
-      { to: '/goals', icon: Target, label: 'Submit Goal' },
-      { to: '/agents', icon: Zap, label: 'Agent Monitor', badge: { text: 'LIVE', cls: 'nav-badge-cyan' }, dot: true },
-      { to: '/jobs', icon: Server, label: 'Job Manager' },
-      { to: '/schedules', icon: Clock, label: 'Schedules' },
-    ]
-  },
-  {
-    label: 'Finance',
-    items: [
-      { to: '/costs', icon: DollarSign, label: 'Cost Analytics' },
-      { to: '/pricing', icon: BarChart2, label: 'Live Pricing', badge: { text: 'LIVE', cls: 'nav-badge-cyan' } },
-      { to: '/billing', icon: CreditCard, label: 'Billing & Plans' },
-      { to: '/webhooks', icon: Globe, label: 'Webhooks', badge: { text: 'API', cls: 'nav-badge-cyan' } },
-      { to: '/free', icon: Gift, label: 'Free GPU', badge: { text: 'FREE', cls: 'nav-badge-green' } },
-    ]
-  },
-  {
-    label: 'Intelligence',
-    items: [
-      { to: '/models', icon: Layers, label: 'AI Models', badge: { text: '24+', cls: 'nav-badge-cyan' } },
-      { to: '/nemoclaw', icon: Brain, label: 'NemoClaw', badge: { text: 'AI', cls: 'nav-badge-violet' } },
-      { to: '/vero', icon: VeroIcon, label: 'Vero', badge: { text: 'META', cls: 'nav-badge-violet' } },
-      { to: '/uix', icon: Wand2, label: 'UIXAgent' },
-      { to: '/self-improvement', icon: TrendingUp, label: 'Self-Improve', badge: { text: 'NEW', cls: 'nav-badge-green' } },
-    ]
-  },
-  {
-    label: 'Ecosystem',
-    items: [
-      { to: '/marketplace', icon: Store, label: 'Marketplace', badge: { text: 'NEW', cls: 'nav-badge-green' } },
-    ]
-  },
-  {
-    label: 'Compliance',
-    items: [
-      { to: '/audit', icon: ScrollText, label: 'Audit Log' },
-      { to: '/carbon', icon: Leaf, label: 'Carbon Tracker' },
-    ]
-  },
-  {
-    label: 'Account',
-    items: [
-      { to: '/settings', icon: Settings, label: 'Settings' },
-      { to: '/help', icon: HelpCircle, label: 'Help Center' },
-    ]
-  },
-]
 
-function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }) {
-    const { logout, user } = useAuth()
-    const liveSavings = useLiveSavings()
-    const w = collapsed ? 64 : 228
-
-    return (
-        <>
-            {mobileOpen && (
-                <div
-                    onClick={onMobileClose}
-                    style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 49, }}
-                />
-            )}
-            <aside
-                className="orq-sidebar"
-                data-mobile-open={mobileOpen}
-                style={{
-                    width: w, minHeight: '100vh',
-                    background: '#0C1A3A',
-                    borderRight: '1px solid rgba(255,255,255,0.08)',
-                    display: 'flex', flexDirection: 'column',
-                    position: 'fixed', top: 0, left: 0,
-                    zIndex: 50,
-                    transition: 'width 0.25s ease, transform 0.25s ease',
-                    overflow: 'hidden',
-                }}
-            >
-                {/* Logo */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 14px 12px', borderBottom: '1px solid rgba(255,255,255,0.08)', minHeight: 64 }}>
-                    <div style={{
-                        width: 32, height: 32, minWidth: 32,
-                        background: 'linear-gradient(135deg,rgba(124,107,240,0.2),rgba(155,139,244,0.2))',
-                        border: '1px solid rgba(124,107,240,0.3)',
-                        borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-                    }}>
-                        <Cpu size={16} color="#9B8BF4" />
-                    </div>
-                    {!collapsed && (
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: 13.5, color: '#FFFFFF', whiteSpace: 'nowrap', letterSpacing: '-0.02em' }}>OrQuanta</div>
-                            <div style={{ fontSize: 9.5, color: 'rgba(255,255,255,0.5)', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: 1 }}>GPU Cloud - AI-Powered</div>
-                        </div>
-                    )}
-                    <button onClick={onToggle} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', display: 'flex', flexShrink: 0, padding: 3, borderRadius: 6 }}>
-                        {collapsed ? <Menu size={15} /> : <X size={15} />}
-                    </button>
-                </div>
-
-                {/* Session savings widget */}
-                {!collapsed && (
-                    <div className="sidebar-savings" style={{ marginTop: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <DollarSign size={13} color="#10B981" style={{ flexShrink: 0 }} />
-                            <div>
-                                <div className="sidebar-savings-amount">{liveSavings ?? '"'}</div>
-                                <div className="sidebar-savings-label">vs AWS on-demand - live</div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Grouped Navigation */}
-                <nav style={{ flex: 1, padding: '4px 8px', overflowY: 'auto', overflowX: 'hidden' }}>
-                    {NAV_GROUPS.map((group) => (
-                        <div key={group.label}>
-                            {!collapsed && (
-                                <div className="nav-section-label">{group.label}</div>
-                            )}
-                            {group.items.map(({ to, icon: Icon, label, exact, badge, dot }) => (
-                                <NavLink
-                                    key={to} to={to} end={exact}
-                                    onClick={onMobileClose}
-                                    className={({ isActive }) => `nav-link orq-nav-link${isActive ? ' active' : ''}`}
-                                    title={collapsed ? label : undefined}
-                                    style={{ gap: 9, padding: '8px 10px', borderRadius: 8, marginBottom: 1 }}
-                                >
-                                    <Icon size={16} style={{ minWidth: 16, flexShrink: 0 }} />
-                                    {!collapsed && (
-                                        <>
-                                            <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
-                                            {dot && <span className="live-dot" />}
-                                            {badge && <span className={`nav-badge ${badge.cls}`}>{badge.text}</span>}
-                                        </>
-                                    )}
-                                </NavLink>
-                            ))}
-                        </div>
-                    ))}
-                </nav>
-
-                {/* User footer */}
-                <div style={{ padding: '10px 10px 14px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-                        <div className="user-avatar" style={{ flexShrink: 0, width: 30, height: 30, fontSize: 11 }}>
-                            {user?.email?.[0]?.toUpperCase() || 'A'}
-                        </div>
-                        {!collapsed && (
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ fontSize: 12, color: '#FFFFFF', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {user?.email?.split('@')[0] || 'Admin'}
-                                </div>
-                                <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)' }}>{user?.role === 'admin' ? 'Admin - Active' : 'Member - Active'}</div>
-                            </div>
-                        )}
-                        <button onClick={logout} title="Logout" style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', display: 'flex', flexShrink: 0, padding: 4, borderRadius: 6, transition: 'color 0.2s' }}
-                            onMouseEnter={e => e.currentTarget.style.color = '#f87171'}
-                            onMouseLeave={e => e.currentTarget.style.color = 'rgba(255,255,255,0.5)'}
-                        >
-                            <LogOut size={13} />
-                        </button>
-                    </div>
-                </div>
-            </aside>
-        </>
-    )
-}
 
 
 /* "" Protected App Layout "" */
@@ -610,13 +455,24 @@ function PublicLayout({ children }) {
 
 function AppLayout() {
     const [mobileOpen, setMobileOpen] = useState(false)
+    const [collapsed, setCollapsed] = useState(() => {
+        try { return localStorage.getItem('orquanta_sidebar_collapsed') === 'true' } catch { return false }
+    })
     const navigate = useNavigate()
     const location = useLocation()
     const { paletteOpen, setPaletteOpen, shortcutsOpen, setShortcutsOpen } = useCommandPalette(navigate)
 
-    // Dark full-bleed routes (new OrQuanta pages) vs legacy light-surface pages
-    const DARK_ROUTES = ['/platform', '/studio', '/playground', '/code', '/inference', '/gpu', '/api-keys']
-    const isDark = DARK_ROUTES.includes(location.pathname)
+    const toggleCollapse = () => {
+        setCollapsed((v) => {
+            const next = !v
+            try { localStorage.setItem('orquanta_sidebar_collapsed', String(next)) } catch { /* ignore */ }
+            return next
+        })
+    }
+
+    // Light-first default for all authenticated routes. Dark mode is an optional
+    // future user preference; code/terminal panels keep their own dark styling.
+    const isDark = false
 
     // Per-route document.title
     useEffect(() => {
@@ -628,16 +484,22 @@ function AppLayout() {
     useEffect(() => { setMobileOpen(false) }, [location.pathname])
 
     return (
-        <div className="oq-app">
-            <DarkSidebar mobileOpen={mobileOpen} onNavigate={() => setMobileOpen(false)} />
+        <div className={`oq-app ${isDark ? 'dark' : ''}`}>
+            <a href="#oq-main-content" className="oq-skip-link">Skip to main content</a>
+            <DarkSidebar
+                mobileOpen={mobileOpen}
+                onNavigate={() => setMobileOpen(false)}
+                collapsed={collapsed}
+                onToggleCollapse={toggleCollapse}
+            />
             {mobileOpen && (
                 <div className="oq-scrim" onClick={() => setMobileOpen(false)} />
             )}
 
-            <div className="oq-shell-main">
-                <Topbar onMenuClick={() => setMobileOpen(true)} />
-                <main className={`oq-main ${isDark ? 'oq-main-dark' : 'oq-main-light'}`}>
-                    <ErrorBoundary>
+            <div className={`oq-shell-main ${collapsed ? 'oq-shell-collapsed' : ''}`}>
+                <Topbar onMenuClick={() => setMobileOpen(true)} onOpenSearch={() => setPaletteOpen(true)} />
+            <main id="oq-main-content" tabIndex={-1} className={`oq-main ${isDark ? 'oq-main-dark' : 'oq-main-light'}`}>
+                <ErrorBoundary>
                         <Suspense fallback={
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '40vh', gap: 10 }}>
                                 <Loader2 size={24} style={{ animation: 'spin 0.8s linear infinite' }} />
@@ -688,10 +550,9 @@ function AppLayout() {
                 </main>
             </div>
 
-            <OrQuantaAssistant />
-            <OnboardingWizard />
             {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onNavigate={navigate} />}
             {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+            <Toaster />
         </div>
     )
 }
@@ -709,58 +570,105 @@ function NotFound() {
     )
 }
 
+function resolveRouterBasename() {
+    const configured = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+    if (typeof window !== 'undefined' && configured && configured !== '/') {
+        const p = window.location.pathname
+        if (p === configured || p.startsWith(`${configured}/`)) {
+            return configured
+        }
+        // When built with base '/app/' but served at root (e.g. FastAPI direct localhost:8000/),
+        // allow React Router to resolve '/' and SPA routes cleanly from root as well.
+        return '/'
+    }
+    return configured || '/'
+}
+
+function VerifyEmailPage() {
+    const [status, setStatus] = useState('verifying')
+    const [message, setMessage] = useState('Confirming your verification link...')
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search)
+        const token = params.get('token')
+        if (!token) {
+            setStatus('error')
+            setMessage('Missing verification token in URL.')
+            return
+        }
+        fetch(`${API}/auth/verify-email`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token }),
+        })
+            .then(async (r) => {
+                const body = await r.json().catch(() => ({}))
+                if (r.ok && body.verified) {
+                    setStatus('verified')
+                    setMessage(`Verified ${body.email}. You can now use all workspace features.`)
+                } else {
+                    setStatus('error')
+                    setMessage(body.detail || body.error || 'Verification link is invalid or expired.')
+                }
+            })
+            .catch(() => {
+                setStatus('error')
+                setMessage('Network error while verifying email.')
+            })
+    }, [])
+    return (
+        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F7F8FA', padding: 24 }}>
+            <div style={{ maxWidth: 420, width: '100%', background: '#FFFFFF', border: '1px solid #E4E7EC', borderRadius: 16, padding: 28, textAlign: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 18 }}>
+                    <OrQuantaLogo variant="full" size={34} />
+                </div>
+                <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#151922', marginBottom: 10 }}>
+                    {status === 'verifying' ? 'Verifying Email' : status === 'verified' ? 'Email Verified' : 'Verification Failed'}
+                </h1>
+                <p style={{ fontSize: 14, color: '#657080', lineHeight: 1.6, marginBottom: 20 }}>{message}</p>
+                <Link to="/dashboard" className="oq-btn oq-btn-primary" style={{ display: 'inline-flex' }}>
+                    Continue to Console
+                </Link>
+            </div>
+        </div>
+    )
+}
+
+function ConsoleIndexRedirect() {
+    const { isAuth } = useAuth()
+    return <Navigate to={isAuth ? '/dashboard' : '/login'} replace />
+}
+
 /* "" Root App "" */
 export default function App() {
+    const routerBasename = resolveRouterBasename()
+    const isConsoleMount = routerBasename === '/app'
     return (
         <ErrorBoundary>
             <AuthProvider>
-                <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'}>
+                <BrowserRouter basename={routerBasename}>
                     <Routes>
-                        {/* Public routes - no auth required */}
+                        {/* Public homepage on '/', console redirect on '/app/' */}
                         <Route path="/" element={
-                            <PublicLayout>
-                                <LandingPage />
-                            </PublicLayout>
+                            isConsoleMount ? (
+                                <ConsoleIndexRedirect />
+                            ) : (
+                                <PublicLayout>
+                                    <LandingPage />
+                                </PublicLayout>
+                            )
                         } />
-                        {/* Protected routes - auth required */}
-                        <Route element={<ProtectedRoutes />}>
-                            <Route path="/dashboard" element={<Dashboard />} />
-                            <Route path="/goals" element={<GoalSubmit />} />
-                            <Route path="/agents" element={<AgentMonitor />} />
-                            <Route path="/jobs" element={<JobManager />} />
-                            <Route path="/schedules" element={<SchedulesPage />} />
-                            <Route path="/costs" element={<CostAnalytics />} />
-                            <Route path="/audit" element={<AuditLog />} />
-                            <Route path="/carbon" element={<CarbonTrackerPage />} />
-                            <Route path="/billing" element={<BillingPage />} />
-                            <Route path="/webhooks" element={<WebhooksPage />} />
-                            <Route path="/free" element={<FreeTier />} />
-                            <Route path="/pricing" element={<LivePricing />} />
-                            <Route path="/settings" element={<ProfilePage />} />
-                            <Route path="/provider-keys" element={<ProviderKeysPage />} />
-                            <Route path="/knowledge" element={<KnowledgePage />} />
-                            <Route path="/vero" element={<VeroControl />} />
-                            <Route path="/nemoclaw" element={<NemoClawPage />} />
-                            <Route path="/uix" element={<UIXAgentPage />} />
-                            <Route path="/self-improvement" element={<SelfImprovementPage />} />
-                            <Route path="/models" element={<ModelHubPage />} />
-                            <Route path="/deploy" element={<DeploymentWizardPage />} />
-                            <Route path="/trust" element={<TrustCentrePage />} />
-                            <Route path="/observe" element={<ObservabilityCentrePage />} />
-                            <Route path="/marketplace" element={<MarketplacePage />} />
-                            <Route path="/admin" element={<AdminPage />} />
-                            <Route path="/help" element={<HelpPage />} />
-                            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-                            <Route path="/platform" element={<PlatformHome />} />
-                            <Route path="/studio" element={<Workspace />} />
-                            <Route path="/playground" element={<PlaygroundPage />} />
-                            <Route path="/code" element={<CodeStudioPage />} />
-                            <Route path="/inference" element={<InferencePage />} />
-                            <Route path="/gpu" element={<GpuCloudPage />} />
-                            <Route path="/api-keys" element={<ApiKeysPage />} />
-                            <Route path="*" element={<NotFound />} />
-                        </Route>
+                        <Route path="/login" element={<LoginPage />} />
+                        <Route path="/verify-email" element={<VerifyEmailPage />} />
+                        <Route path="/forgot-password" element={
+                            <Suspense fallback={null}>
+                                <ForgotPasswordPage />
+                            </Suspense>
+                        } />
+                        {/* Protected routes - auth required (AppLayout renders the full route table) */}
+                        <Route path="*" element={<ProtectedRoutes />} />
                     </Routes>
+                    <PwaLayer />
+                    <ConsentBanner />
                 </BrowserRouter>
             </AuthProvider>
         </ErrorBoundary>
@@ -773,7 +681,7 @@ function ProtectedRoutes() {
     
     useEffect(() => {
         if (!isAuth) {
-            navigate('/')
+            navigate('/login')
         }
     }, [isAuth, navigate])
     

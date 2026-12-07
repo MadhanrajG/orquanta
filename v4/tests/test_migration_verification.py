@@ -73,9 +73,9 @@ def _get_alembic_version(conn) -> str | None:
 EXPECTED_TABLES = [
     "alembic_version", "api_keys", "audit_log", "billing_subscriptions",
     "cost_records", "free_notebooks", "goals", "instances", "job_events",
-    "jobs", "organizations", "outbox_events", "schedules", "schedule_runs",
-    "spot_price_history", "stripe_webhook_events", "users", "webhooks",
-    "webhook_deliveries", "wizard_sessions",
+    "jobs", "metering_ledger", "organizations", "outbox_events", "schedules",
+    "schedule_runs", "spot_price_history", "stripe_webhook_events", "users",
+    "webhooks", "webhook_deliveries", "wizard_sessions",
 ]
 
 EXPECTED_JOBS_COLUMNS = {
@@ -98,13 +98,16 @@ EXPECTED_JOBS_COLUMNS = {
 EXPECTED_INDEXES = [
     "ix_job_events_job_id", "ix_job_events_created_at",
     "ix_outbox_events_published",
-    "ix_jobs_idempotency_key", "ix_jobs_celery_task_id", "ix_jobs_provider_job_id",
+    "ix_jobs_org_idem", "ix_jobs_celery_task_id", "ix_jobs_provider_job_id",
     "ix_jobs_worker_lease_expiry", "ix_jobs_lease_generation",
     "ix_webhooks_user_id", "ix_webhooks_organization_id", "ix_webhooks_inbound_token",
     "ix_webhook_deliveries_webhook_id",
     "ix_schedules_user_id", "ix_schedules_organization_id",
     "ix_schedule_runs_schedule_id",
     "ix_wizard_sessions_user_id",
+    "ix_wizard_sessions_org_id",
+    "ix_metering_ledger_org_idem",
+    "ix_metering_ledger_org_created",
     "ix_billing_subscriptions_customer_id",
     "ix_stripe_webhook_events_org_id",
     "ix_free_notebooks_user_id", "ix_free_notebooks_org_id",
@@ -213,13 +216,15 @@ def test_clean_install():
         assert "goal" in fn_cols and "notebook_json" in fn_cols
         print("  [PASS] free_notebooks table structure correct")
 
-        # Verify idempotency_key unique index
+        # Verify idempotency is enforced per-tenant via composite unique index
+        # (migration 013 replaced the single-column ix_jobs_idempotency_key).
         cur = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='index' AND name='ix_jobs_idempotency_key'"
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='ix_jobs_org_idem'"
         )
-        idx_sql = cur.fetchone()[0]
-        assert "UNIQUE" in idx_sql.upper(), "idempotency_key index should be UNIQUE"
-        print("  [PASS] idempotency_key unique index confirmed")
+        idx_row = cur.fetchone()
+        assert idx_row is not None, "composite idempotency index ix_jobs_org_idem missing"
+        assert "UNIQUE" in idx_row[0].upper(), "composite idempotency index should be UNIQUE"
+        print("  [PASS] per-tenant (organization_id, idempotency_key) unique index confirmed")
 
         # Verify foreign keys exist on jobs
         cur = conn.execute("PRAGMA foreign_key_list(jobs)")
@@ -255,7 +260,15 @@ def test_clean_install():
             conn.commit()
             assert False, "Should have raised IntegrityError for duplicate idempotency_key"
         except sqlite3.IntegrityError:
-            print("  [PASS] idempotency_key unique constraint enforced")
+            print("  [PASS] idempotency_key unique constraint enforced within an org")
+
+        # Per-tenant: a DIFFERENT org may reuse the same idempotency_key.
+        conn.execute(
+            "INSERT INTO jobs (id, organization_id, user_id, intent, gpu_type, gpu_count, status, priority_score, cost_incurred_usd, metadata, artifacts, created_at, idempotency_key) "
+            "VALUES ('test-job-4', 'org-2', 'user-2', 'other org same key', 'H100', 1, 'queued', 0.5, 0, '{}', '[]', datetime('now'), 'idem-key-1')"
+        )
+        conn.commit()
+        print("  [PASS] same idempotency_key allowed across different orgs (per-tenant)")
 
         conn.close()
         print("\n  Task 1A: ALL CHECKS PASSED\n")
@@ -358,7 +371,7 @@ def test_existing_db_upgrade():
 
         # Verify indexes created by 002
         indexes = _get_indexes(conn)
-        assert "ix_jobs_idempotency_key" in indexes
+        assert "ix_jobs_org_idem" in indexes
         assert "ix_jobs_celery_task_id" in indexes
         assert "ix_jobs_provider_job_id" in indexes
         print("  [PASS] 002 indexes created")

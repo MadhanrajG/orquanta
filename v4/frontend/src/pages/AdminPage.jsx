@@ -100,40 +100,40 @@ export default function AdminPage() {
       )}
 
       {!error && loading && !stats && (
-        <div style={{ padding: '32px 0', color: '#64748b', fontSize: 13 }}>Loading live platform admin metrics...</div>
+        <div style={{ padding: '32px 0', color: 'var(--oq-text-3)', fontSize: 13 }}>Loading live platform admin metrics...</div>
       )}
 
       {stats && (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 20 }}>
             <Card style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--oq-text-3)', fontSize: 12 }}>
                 <span>Organizations</span>
                 <Users size={15} />
               </div>
               <div style={{ fontSize: 26, fontWeight: 700, marginTop: 6 }}>{stats.overview?.total_customers ?? 0}</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>{stats.overview?.total_users ?? 0} users · {stats.overview?.paying_customers ?? 0} paying</div>
+              <div style={{ fontSize: 11, color: 'var(--oq-text-3)' }}>{stats.overview?.total_users ?? 0} users · {stats.overview?.paying_customers ?? 0} paying</div>
             </Card>
             <Card style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--oq-text-3)', fontSize: 12 }}>
                 <span>Compute Jobs</span>
                 <Server size={15} />
               </div>
               <div style={{ fontSize: 26, fontWeight: 700, marginTop: 6 }}>{stats.compute?.total_jobs ?? 0}</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>{stats.compute?.active_jobs ?? 0} active · {stats.compute?.failed_jobs ?? 0} failed</div>
+              <div style={{ fontSize: 11, color: 'var(--oq-text-3)' }}>{stats.compute?.active_jobs ?? 0} active · {stats.compute?.failed_jobs ?? 0} failed</div>
             </Card>
             <Card style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--oq-text-3)', fontSize: 12 }}>
                 <span>MRR / Compute Spend</span>
                 <DollarSign size={15} />
               </div>
               <div style={{ fontSize: 26, fontWeight: 700, marginTop: 6 }}>${Number(revenue?.current_mrr_usd ?? 0).toFixed(2)}</div>
-              <div style={{ fontSize: 11, color: '#64748b' }}>
+              <div style={{ fontSize: 11, color: 'var(--oq-text-3)' }}>
                 {revenue?.stripe_enabled ? 'Stripe enabled' : 'Stripe unconfigured'} · Compute ${Number(stats.compute?.total_gpu_spend_usd ?? 0).toFixed(2)}
               </div>
             </Card>
             <Card style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--oq-text-3)', fontSize: 12 }}>
                 <span>Safety Governor</span>
                 <Activity size={15} />
               </div>
@@ -142,7 +142,7 @@ export default function AdminPage() {
                   {stats.agents?.emergency_stop_active ? 'EMERGENCY STOP ACTIVE' : 'Nominal'}
                 </Badge>
               </div>
-              <div style={{ fontSize: 11, color: '#64748b', marginTop: 6 }}>{stats.agents?.total_goals ?? 0} total goals tracked</div>
+              <div style={{ fontSize: 11, color: 'var(--oq-text-3)', marginTop: 6 }}>{stats.agents?.total_goals ?? 0} total goals tracked</div>
             </Card>
           </div>
 
@@ -178,7 +178,7 @@ export default function AdminPage() {
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead>
-                    <tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '1px solid #e2e8f0' }}>
+                    <tr style={{ textAlign: 'left', color: 'var(--oq-text-3)', borderBottom: '1px solid var(--oq-border)' }}>
                       <th style={{ padding: '6px 8px' }}>Organization</th>
                       <th style={{ padding: '6px 8px' }}>Email</th>
                       <th style={{ padding: '6px 8px' }}>Plan</th>
@@ -188,7 +188,7 @@ export default function AdminPage() {
                   </thead>
                   <tbody>
                     {customers.map((c) => (
-                      <tr key={c.org_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <tr key={c.org_id} style={{ borderBottom: '1px solid var(--oq-border)' }}>
                         <td style={{ padding: '7px 8px', fontWeight: 600 }}>{c.name || c.org_id}</td>
                         <td style={{ padding: '7px 8px' }}>{c.email || '—'}</td>
                         <td style={{ padding: '7px 8px' }}>{c.plan || 'free'}</td>
@@ -212,7 +212,7 @@ export default function AdminPage() {
                 value={estopReason}
                 onChange={(e) => setEstopReason(e.target.value)}
                 placeholder="Reason for halting all autonomous agents..."
-                style={{ flex: 1, minWidth: 240, padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                style={{ flex: 1, minWidth: 240, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--oq-border-strong)', background: 'var(--oq-surface-2)', color: 'var(--oq-text)', fontSize: 13 }}
               />
               <Button type="submit" variant="danger" loading={estopLoading}>
                 Trigger Emergency Stop
@@ -229,11 +229,11 @@ export default function AdminPage() {
           <Card style={{ padding: 16 }}>
             <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>Recent Platform Audit Events ({audit.length})</div>
             {audit.length === 0 ? (
-              <div style={{ fontSize: 12, color: '#64748b' }}>No audit entries recorded yet.</div>
+              <div style={{ fontSize: 12, color: 'var(--oq-text-3)' }}>No audit entries recorded yet.</div>
             ) : (
               <div style={{ display: 'grid', gap: 6, fontSize: 12 }}>
                 {audit.slice(0, 12).map((a, idx) => (
-                  <div key={a.id || idx} style={{ padding: '6px 8px', borderRadius: 6, background: 'rgba(148,163,184,0.08)' }}>
+                  <div key={a.id || idx} style={{ padding: '6px 8px', borderRadius: 6, background: 'var(--oq-surface-2)' }}>
                     <strong>{a.agent_name || a.agent || 'system'}</strong> · {a.action} · {a.outcome || 'recorded'}
                   </div>
                 ))}

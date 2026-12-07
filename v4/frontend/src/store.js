@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { showDeviceNotification } from './lib/notify.js'
 
 export const useAppStore = create((set) => ({
   sidebarCollapsed: false,
@@ -9,7 +10,16 @@ export const useAppStore = create((set) => ({
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
   
   notifications: [],
-  addNotification: (n) => set((s) => ({ notifications: [n, ...s.notifications].slice(0, 20) })),
+  addNotification: (n) => {
+    set((s) => ({ notifications: [n, ...s.notifications].slice(0, 20) }))
+    // Surface as an OS notification only when the tab is backgrounded and the
+    // user has opted in. Local only — no remote push backend involved.
+    try {
+      if (typeof document !== 'undefined' && document.hidden) {
+        showDeviceNotification(n.title || 'OrQuanta', { body: n.message || n.body || '' })
+      }
+    } catch {}
+  },
   clearNotifications: () => set({ notifications: [] }),
 }))
 

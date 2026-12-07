@@ -434,10 +434,35 @@ class RunPodProvider(BaseGPUProvider):
                 )
             raise ProviderTemporaryError(f"[RunPod] spin_up failed: {exc}") from exc
 
+    async def get_instance_status(self, instance_id: str, region: str | None = None) -> str:
+        """Return normalized RunPod pod state ('running' | 'terminated' | 'not_found' | 'unknown' | 'error')."""
+        if not self._api_key or not self._sdk_initialized:
+            cached = self._pod_cache.get(instance_id)
+            if cached is None:
+                return "not_found"
+            return str(cached.get("status") or "running").lower()
+        raw = await self.get_pod_status(instance_id)
+        if not isinstance(raw, dict):
+            return self._norm_status(str(raw or "unknown"))
+        if raw.get("error"):
+            err_l = str(raw["error"]).lower()
+            if "not found" in err_l or "404" in err_l:
+                return "not_found"
+            return "error"
+        desired = str(raw.get("desiredStatus") or raw.get("status") or "").upper()
+        if not desired or desired == "UNKNOWN":
+            return "not_found"
+        if desired in ("RUNNING", "CREATED", "STARTING"):
+            return "running"
+        if desired in ("EXITED", "TERMINATED", "DEAD", "STOPPED"):
+            return "terminated"
+        return desired.lower()
+
     async def terminate(self, instance_id: str, region: str | None = None) -> bool:
         """Terminate a RunPod GPU pod immediately."""
         if not self._api_key or not self._sdk_initialized:
             logger.info(f"[RunPod] Mock terminate {instance_id}")
+            self._pod_cache.pop(instance_id, None)
             return True
 
         t0 = time.monotonic()

@@ -57,7 +57,7 @@ async def get_single_provider_health(
     """
     Returns the last N health check results for a specific provider.
     """
-    valid_providers = {"runpod", "lambda", "aws", "gcp", "azure"}
+    valid_providers = {"runpod", "lambda", "coreweave", "aws", "gcp", "azure"}
     if provider not in valid_providers:
         raise HTTPException(status_code=404, detail=f"Unknown provider '{provider}'. Valid: {sorted(valid_providers)}")
 
