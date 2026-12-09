@@ -2,11 +2,12 @@ import { BrowserRouter, Routes, Route, NavLink, Navigate, useNavigate, useLocati
 import { useState, useEffect, createContext, useContext, Component, lazy, Suspense } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAppStore } from './store'
-import { API } from './api'
+import { API, extractApiError } from './api'
 import {
     LayoutDashboard, Target, Server, DollarSign,
     ScrollText, Zap, LogOut, Menu, X, AlertTriangle, Leaf, Gift, BarChart2,
-    Settings, HelpCircle, Loader2, CreditCard, Globe, Brain, Wand2, Crown, Clock, TrendingUp, Layers, Store
+    Settings, HelpCircle, Loader2, CreditCard, Globe, Brain, Wand2, Crown, Clock, TrendingUp, Layers, Store,
+    Eye, EyeOff, Mail, CheckCircle
 } from 'lucide-react'
 import OrQuantaLogo from './components/OrQuantaLogo.jsx'
 import { CommandPalette, ShortcutsModal, useCommandPalette } from './components/CommandPalette.jsx'
@@ -97,6 +98,23 @@ function isTokenExpired(token) {
 export const AuthContext = createContext(null)
 export const useAuth = () => useContext(AuthContext)
 
+function decodeJwtClaims(token) {
+    try {
+        return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    } catch { return {} }
+}
+
+function formatOAuthError(code) {
+    const map = {
+        google_not_configured: 'Google sign-in is not enabled on this server yet. Use email and password below.',
+        github_not_configured: 'GitHub sign-in is not enabled on this server yet. Use email and password below.',
+        oauth_exchange_failed: 'Single sign-on session expired before completing. Please try signing in again.',
+        invalid_state: 'Sign-in security check expired. Please try again.',
+        account_disabled: 'This account has been disabled. Please contact support.',
+    }
+    return map[code] || 'Single sign-on could not be completed. Please try again or use email and password.'
+}
+
 function AuthProvider({ children }) {
     const [token, setToken] = useState(() => {
         const t = localStorage.getItem('orquanta_token')
@@ -111,38 +129,43 @@ function AuthProvider({ children }) {
     const [user, setUser] = useState(() => {
         try { return JSON.parse(localStorage.getItem('orquanta_user')) } catch { return null }
     })
+    const [oauthBannerError, setOauthBannerError] = useState('')
 
-    // OAuth redirect token capture " handles ?token=xxx from /auth/google or /auth/github
+    // OAuth redirect token capture " swaps single-use code (+ HttpOnly cookie) for short-lived 15-min JWT
     useEffect(() => {
         const params = new URLSearchParams(window.location.search)
         const oauthCode = params.get('oauth_code')
         const oauthError = params.get('error')
         if (oauthCode) {
-            // Remove the one-time code from the address bar before anything else.
             window.history.replaceState({}, '', window.location.pathname.includes('/app') ? '/app' : window.location.pathname)
-            // Exchange the single-use code (bound to an HttpOnly cookie) for the JWT;
-            // the token itself never appears in a URL.
             fetch(`${API}/auth/oauth/exchange`, {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ code: oauthCode }),
+                signal: AbortSignal.timeout(30000),
             })
                 .then(r => (r.ok ? r.json() : Promise.reject(new Error('exchange failed'))))
                 .then(data => {
+                    const claims = decodeJwtClaims(data.access_token)
+                    const u = { email: claims.email || '', role: claims.role || 'member' }
                     localStorage.setItem('orquanta_token', data.access_token)
+                    localStorage.setItem('orquanta_user', JSON.stringify(u))
+                    setUser(u)
                     setToken(data.access_token)
                 })
-                .catch(() => window.history.replaceState({}, '', '/app?error=oauth_exchange_failed'))
+                .catch(() => setOauthBannerError(formatOAuthError('oauth_exchange_failed')))
+        } else if (oauthError) {
+            setOauthBannerError(formatOAuthError(oauthError))
+            window.history.replaceState({}, '', window.location.pathname)
         }
-        if (oauthError) console.warn('OAuth error:', oauthError)
     }, [])
 
     // Proactively evict token when it expires during the session
     useEffect(() => {
         if (!token) return
         try {
-            const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+            const payload = decodeJwtClaims(token)
             if (!payload.exp) return
             const msUntilExpiry = payload.exp * 1000 - Date.now()
             if (msUntilExpiry <= 0) { logout(); return }
@@ -156,6 +179,7 @@ function AuthProvider({ children }) {
         try {
             res = await fetch(`${API}/auth/login`, {
                 method: 'POST',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email, password }),
                 signal: AbortSignal.timeout(30000),
@@ -164,34 +188,46 @@ function AuthProvider({ children }) {
             if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
                 throw new Error('Authentication service timed out while waking up. Please retry in a few seconds.')
             }
-            throw new Error('Unable to reach authentication service. Please check your connection and retry.')
+            throw new Error('We could not connect to the server. Please try again.')
         }
         if (!res.ok) {
             const ct = res.headers.get('content-type') || ''
             if (res.status >= 502 && !ct.includes('application/json')) {
-                throw new Error('Backend service is starting up. Please retry in a few seconds.')
+                throw new Error('The authentication service is temporarily unavailable. Please retry in a few seconds.')
             }
             const err = await res.json().catch(() => ({}))
-            throw new Error(err.detail || err.error || (res.status === 503 ? 'Backend service is starting up. Please retry in a few seconds.' : 'Invalid credentials'))
+            const fallback = err.detail || err.error || (res.status === 503 ? 'The authentication service is temporarily unavailable. Please retry in a few seconds.' : 'Invalid email or password.')
+            const authErr = new Error(extractApiError(err, typeof fallback === 'string' ? fallback : 'Invalid email or password.'))
+            authErr.status = res.status
+            authErr.code = err.code || ''
+            throw authErr
         }
         const data = await res.json()
         setToken(data.access_token)
-        // Decode JWT to get role without a library
-        let role = 'member'
-        try {
-            const payload = JSON.parse(atob(data.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-            role = payload.role || 'member'
-        } catch { /* ignore */ }
-        const u = { email, role }
+        const payload = decodeJwtClaims(data.access_token)
+        const u = { email: payload.email || email, role: payload.role || 'member' }
         setUser(u)
+        setOauthBannerError('')
         localStorage.setItem('orquanta_token', data.access_token)
         localStorage.setItem('orquanta_user', JSON.stringify(u))
     }
 
-    const logout = () => {
+    const logout = async () => {
+        const currentToken = token || localStorage.getItem('orquanta_token')
         setToken(null); setUser(null)
         localStorage.removeItem('orquanta_token')
         localStorage.removeItem('orquanta_user')
+        if (currentToken) {
+            try {
+                await fetch(`${API}/auth/logout`, {
+                    method: 'POST',
+                    credentials: 'include',
+                    keepalive: true,
+                    headers: { Authorization: `Bearer ${currentToken}` },
+                    signal: AbortSignal.timeout(2500),
+                })
+            } catch { /* best-effort revocation before redirect */ }
+        }
         // Navigate to landing page (respect the /app/ deployment base path)
         window.location.href = import.meta.env.BASE_URL || '/'
     }
@@ -203,7 +239,7 @@ function AuthProvider({ children }) {
     }, [token])
 
     return (
-        <AuthContext.Provider value={{ token, user, login, logout, isAuth: !!token }}>
+        <AuthContext.Provider value={{ token, user, login, logout, isAuth: !!token, oauthBannerError, clearOAuthError: () => setOauthBannerError('') }}>
             {children}
         </AuthContext.Provider>
     )
@@ -211,7 +247,7 @@ function AuthProvider({ children }) {
 
 /* "" Login Page "" */
 function LoginPage() {
-    const { login, isAuth } = useAuth()
+    const { login, isAuth, oauthBannerError, clearOAuthError } = useAuth()
     const navigate = useNavigate()
     const [mode, setMode] = useState(() => {
         if (typeof window !== 'undefined') {
@@ -223,51 +259,143 @@ function LoginPage() {
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
+    const [confirmPassword, setConfirmPassword] = useState('')
+    const [showPassword, setShowPassword] = useState(false)
     const [error, setError] = useState('')
+    const [notice, setNotice] = useState('')
+    const [needsVerify, setNeedsVerify] = useState(false)
+    const [resending, setResending] = useState(false)
     const [loading, setLoading] = useState(false)
-    const switchMode = (m) => { setMode(m); setError('') }
+
+    const displayedError = error || oauthBannerError
+
+    const switchMode = (m) => {
+        setMode(m)
+        setError('')
+        setNotice('')
+        setNeedsVerify(false)
+        clearOAuthError()
+    }
 
     useEffect(() => {
         if (isAuth) navigate('/dashboard')
     }, [isAuth, navigate])
 
-    const handleLogin = async (e) => {
-        e.preventDefault(); setError(''); setLoading(true)
-        try { 
-            await login(email, password)
-            navigate('/dashboard')
+    const isValidEmail = (val) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(val || '').trim())
+
+    const handleResendVerification = async () => {
+        const cleanEmail = email.trim().toLowerCase()
+        if (!isValidEmail(cleanEmail)) {
+            setError('Enter your valid email address first to resend verification.')
+            return
         }
-        catch (err) { setError(err.message || 'Invalid email or password') }
-        finally { setLoading(false) }
+        setResending(true); setError(''); setNotice('')
+        try {
+            const res = await fetch(`${API}/auth/request-verification`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: cleanEmail }),
+                signal: AbortSignal.timeout(30000),
+            })
+            const body = await res.json().catch(() => ({}))
+            if (res.ok) {
+                setNotice(body.message || 'If that email is registered, a verification link has been sent.')
+            } else {
+                setError(extractApiError(body, 'Unable to resend verification email. Please try again.'))
+            }
+        } catch {
+            setError('We could not connect to the server. Please try again.')
+        } finally {
+            setResending(false)
+        }
+    }
+
+    const handleLogin = async (e) => {
+        e.preventDefault()
+        if (loading) return
+        setError(''); setNotice(''); setNeedsVerify(false); clearOAuthError()
+        const cleanEmail = email.trim().toLowerCase()
+        if (!isValidEmail(cleanEmail)) {
+            setError('Enter a valid email address.')
+            return
+        }
+        if (!password) {
+            setError('Enter your password.')
+            return
+        }
+        setLoading(true)
+        try {
+            await login(cleanEmail, password)
+            navigate('/dashboard')
+        } catch (err) {
+            const msg = err.message || 'Invalid email or password.'
+            setError(msg)
+            if (err?.code === 'EMAIL_NOT_VERIFIED' || /verify your email/i.test(msg)) {
+                setNeedsVerify(true)
+            }
+        } finally {
+            setLoading(false)
+        }
     }
 
     const handleRegister = async (e) => {
-        e.preventDefault(); setError(''); setLoading(true)
+        e.preventDefault()
+        if (loading) return
+        setError(''); setNotice(''); setNeedsVerify(false); clearOAuthError()
+        const cleanName = name.trim()
+        const cleanEmail = email.trim().toLowerCase()
+        if (cleanName.length < 2) {
+            setError('Enter your full name (at least 2 characters).')
+            return
+        }
+        if (!isValidEmail(cleanEmail)) {
+            setError('Enter a valid email address.')
+            return
+        }
+        if (password.length < 8) {
+            setError('Password must be at least 8 characters.')
+            return
+        }
+        if (password !== confirmPassword) {
+            setError('Passwords do not match.')
+            return
+        }
+        setLoading(true)
         try {
             const res = await fetch(`${API}/auth/register`, {
                 method: 'POST',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, password, name }),
+                body: JSON.stringify({ email: cleanEmail, password, name: cleanName }),
                 signal: AbortSignal.timeout(30000),
             })
             if (!res.ok) {
                 const ct = res.headers.get('content-type') || ''
                 if (res.status >= 502 && !ct.includes('application/json')) {
-                    throw new Error('Backend service is starting up. Please retry in a few seconds.')
+                    throw new Error('The authentication service is temporarily unavailable. Please retry in a few seconds.')
                 }
                 const err = await res.json().catch(() => ({}))
-                throw new Error(err.detail || err.error || 'Registration failed')
+                const fallback = err.detail || err.error || 'Registration failed.'
+                throw new Error(extractApiError(err, typeof fallback === 'string' ? fallback : 'Registration failed.'))
             }
-            await login(email, password)
+            const data = await res.json().catch(() => ({}))
+            if (data.verification_required || !data.access_token) {
+                setNeedsVerify(true)
+                setNotice(data.message || 'Account created. Please verify your email before signing in.')
+                setMode('login')
+                return
+            }
+            await login(cleanEmail, password)
             navigate('/dashboard')
         } catch (err) {
             if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
                 setError('Registration service timed out while waking up. Please retry in a few seconds.')
             } else {
-                setError(err.message || 'Registration failed')
+                setError(err.message || 'Registration failed.')
             }
+        } finally {
+            setLoading(false)
         }
-        finally { setLoading(false) }
     }
 
     return (
@@ -293,14 +421,34 @@ function LoginPage() {
                             : 'Create an account to start building on OrQuanta.'}
                     </p>
 
-                    {error && (
-                        <div role="alert" className="oq-fade-up" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '10px 12px', marginBottom: 16, borderRadius: 'var(--oq-r-sm)', background: 'var(--oq-danger-soft)', border: '1px solid rgba(248,113,113,0.30)', color: 'var(--oq-danger)', fontSize: '0.8125rem' }}>
-                            <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                            <span>{error}</span>
+                    {notice && (
+                        <div role="status" className="oq-fade-up" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '10px 12px', marginBottom: 14, borderRadius: 'var(--oq-r-sm)', background: 'rgba(21,155,101,0.08)', border: '1px solid rgba(21,155,101,0.30)', color: '#159B65', fontSize: '0.8125rem' }}>
+                            <CheckCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                            <span>{notice}</span>
                         </div>
                     )}
 
-                    <form onSubmit={mode === 'login' ? handleLogin : handleRegister} noValidate>
+                    {displayedError && (
+                        <div id="auth-error-alert" role="alert" className="oq-fade-up" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', marginBottom: 16, borderRadius: 'var(--oq-r-sm)', background: 'var(--oq-danger-soft)', border: '1px solid rgba(248,113,113,0.30)', color: 'var(--oq-danger)', fontSize: '0.8125rem' }}>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                                <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                                <span>{displayedError}</span>
+                            </div>
+                            {needsVerify && (
+                                <button
+                                    type="button"
+                                    onClick={handleResendVerification}
+                                    disabled={resending}
+                                    className="oq-btn oq-btn-secondary oq-btn-sm"
+                                    style={{ alignSelf: 'flex-start' }}
+                                >
+                                    {resending ? 'Sending verification link...' : 'Resend verification email'}
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    <form onSubmit={mode === 'login' ? handleLogin : handleRegister} noValidate aria-describedby={displayedError ? 'auth-error-alert' : undefined}>
                         {mode === 'register' && (
                             <div style={{ marginBottom: 14 }}>
                                 <label htmlFor="reg-name" className="oq-label">Full name</label>
@@ -309,14 +457,60 @@ function LoginPage() {
                         )}
                         <div style={{ marginBottom: 14 }}>
                             <label htmlFor="auth-email" className="oq-label">Email address</label>
-                            <input id="auth-email" className="oq-input" type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="you@company.com" autoComplete="email" aria-invalid={!!error} />
+                            <input id="auth-email" className="oq-input" type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="you@company.com" autoComplete="email" aria-invalid={!!displayedError} />
                         </div>
-                        <div style={{ marginBottom: mode === 'register' ? 8 : 12 }}>
+                        <div style={{ marginBottom: mode === 'register' ? 14 : 12 }}>
                             <label htmlFor="auth-password" className="oq-label">Password</label>
-                            <input id="auth-password" className="oq-input" type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} placeholder="At least 8 characters" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} aria-invalid={!!error} />
+                            <div style={{ position: 'relative' }}>
+                                <input
+                                    id="auth-password"
+                                    className="oq-input"
+                                    type={showPassword ? 'text' : 'password'}
+                                    value={password}
+                                    onChange={e => setPassword(e.target.value)}
+                                    required
+                                    minLength={8}
+                                    placeholder="At least 8 characters"
+                                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                                    aria-invalid={!!displayedError}
+                                    style={{ paddingRight: 42 }}
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPassword(v => !v)}
+                                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                    style={{
+                                        position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
+                                        background: 'none', border: 'none', cursor: 'pointer', color: 'var(--oq-text-2)',
+                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 4,
+                                    }}
+                                >
+                                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
+                            </div>
                         </div>
+                        {mode === 'register' && (
+                            <div style={{ marginBottom: 10 }}>
+                                <label htmlFor="auth-confirm-password" className="oq-label">Confirm password</label>
+                                <input
+                                    id="auth-confirm-password"
+                                    className="oq-input"
+                                    type={showPassword ? 'text' : 'password'}
+                                    value={confirmPassword}
+                                    onChange={e => setConfirmPassword(e.target.value)}
+                                    required
+                                    minLength={8}
+                                    placeholder="Re-enter your password"
+                                    autoComplete="new-password"
+                                    aria-invalid={!!displayedError}
+                                />
+                            </div>
+                        )}
                         {mode === 'login' && (
-                            <div style={{ textAlign: 'right', marginBottom: 16 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                                <Link to="/resend-verification" style={{ fontSize: '0.8125rem', color: 'var(--oq-text-2)', textDecoration: 'none' }}>
+                                    Verify email
+                                </Link>
                                 <Link to="/forgot-password" style={{ fontSize: '0.8125rem', color: 'var(--oq-accent)', textDecoration: 'none', fontWeight: 500 }}>
                                     Forgot password?
                                 </Link>
@@ -352,13 +546,13 @@ function LoginPage() {
                     <div style={{ marginTop: 4, paddingTop: 16, borderTop: '1px solid var(--oq-border)', textAlign: 'center', fontSize: '0.8125rem', color: 'var(--oq-text-2)' }}>
                         {mode === 'login' ? (
                             <>New to OrQuanta?{' '}
-                                <button onClick={() => switchMode('register')} className="oq-btn oq-btn-ghost oq-btn-sm" style={{ height: 'auto', padding: 0, color: 'var(--oq-accent)', fontSize: '0.8125rem' }}>
+                                <button type="button" onClick={() => switchMode('register')} className="oq-btn oq-btn-ghost oq-btn-sm" style={{ height: 'auto', padding: 0, color: 'var(--oq-accent)', fontSize: '0.8125rem' }}>
                                     Create an account
                                 </button>
                             </>
                         ) : (
                             <>Already have an account?{' '}
-                                <button onClick={() => switchMode('login')} className="oq-btn oq-btn-ghost oq-btn-sm" style={{ height: 'auto', padding: 0, color: 'var(--oq-accent)', fontSize: '0.8125rem' }}>
+                                <button type="button" onClick={() => switchMode('login')} className="oq-btn oq-btn-ghost oq-btn-sm" style={{ height: 'auto', padding: 0, color: 'var(--oq-accent)', fontSize: '0.8125rem' }}>
                                     Sign in
                                 </button>
                             </>
@@ -607,49 +801,114 @@ function resolveRouterBasename() {
 }
 
 function VerifyEmailPage() {
-    const [status, setStatus] = useState('verifying')
-    const [message, setMessage] = useState('Confirming your verification link...')
+    const [hasToken] = useState(() => Boolean(new URLSearchParams(window.location.search).get('token')))
+    const [status, setStatus] = useState(() => (hasToken ? 'verifying' : 'resend'))
+    const [message, setMessage] = useState(() => (hasToken ? 'Confirming your verification link...' : 'Enter your account email to receive a new verification link.'))
+    const [resendEmail, setResendEmail] = useState('')
+    const [sending, setSending] = useState(false)
+
     useEffect(() => {
         const params = new URLSearchParams(window.location.search)
         const token = params.get('token')
-        if (!token) {
-            setStatus('error')
-            setMessage('Missing verification token in URL.')
-            return
-        }
+        if (!token) return
         fetch(`${API}/auth/verify-email`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token }),
+            signal: AbortSignal.timeout(30000),
         })
             .then(async (r) => {
                 const body = await r.json().catch(() => ({}))
                 if (r.ok && body.verified) {
                     setStatus('verified')
-                    setMessage(`Verified ${body.email}. You can now use all workspace features.`)
+                    setMessage(
+                        body.already_verified
+                            ? `Email ${body.email} is already verified. You can sign in anytime.`
+                            : `Verified ${body.email}. Your account email is confirmed.`
+                    )
                 } else {
                     setStatus('error')
-                    setMessage(body.detail || body.error || 'Verification link is invalid or expired.')
+                    setMessage(extractApiError(body, 'Verification link is invalid or expired.'))
                 }
             })
             .catch(() => {
                 setStatus('error')
-                setMessage('Network error while verifying email.')
+                setMessage('We could not connect to the server while verifying your email.')
             })
     }, [])
+
+    const handleResend = async (e) => {
+        e.preventDefault()
+        const clean = resendEmail.trim().toLowerCase()
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+            setStatus('error'); setMessage('Enter a valid email address.'); return
+        }
+        setSending(true)
+        try {
+            const res = await fetch(`${API}/auth/request-verification`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: clean }),
+                signal: AbortSignal.timeout(30000),
+            })
+            const body = await res.json().catch(() => ({}))
+            if (res.ok) {
+                setStatus('sent')
+                setMessage(body.message || 'If that email is registered, a verification link has been sent.')
+            } else {
+                setStatus('error')
+                setMessage(extractApiError(body, 'Unable to send verification link.'))
+            }
+        } catch {
+            setStatus('error')
+            setMessage('We could not connect to the server. Please try again.')
+        } finally {
+            setSending(false)
+        }
+    }
+
     return (
-        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F7F8FA', padding: 24 }}>
-            <div style={{ maxWidth: 420, width: '100%', background: '#FFFFFF', border: '1px solid #E4E7EC', borderRadius: 16, padding: 28, textAlign: 'center' }}>
+        <div className="oq-auth" style={{ padding: 24 }}>
+            <div className="oq-auth-card" style={{ maxWidth: 440, width: '100%', textAlign: 'center' }}>
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 18 }}>
                     <OrQuantaLogo variant="full" size={34} />
                 </div>
-                <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#151922', marginBottom: 10 }}>
-                    {status === 'verifying' ? 'Verifying Email' : status === 'verified' ? 'Email Verified' : 'Verification Failed'}
+                <h1 className="oq-page-title" style={{ fontSize: '1.25rem', marginBottom: 10 }}>
+                    {status === 'verifying' ? 'Verifying Email' : status === 'verified' ? 'Email Verified' : status === 'sent' ? 'Check Your Inbox' : status === 'resend' ? 'Verify Your Email' : 'Verification Failed'}
                 </h1>
-                <p style={{ fontSize: 14, color: '#657080', lineHeight: 1.6, marginBottom: 20 }}>{message}</p>
-                <Link to="/dashboard" className="oq-btn oq-btn-primary" style={{ display: 'inline-flex' }}>
-                    Continue to Console
-                </Link>
+                <p style={{ fontSize: 14, color: 'var(--oq-text-2)', lineHeight: 1.6, marginBottom: 20 }}>{message}</p>
+
+                {(status === 'resend' || status === 'error') && (
+                    <form onSubmit={handleResend} noValidate style={{ textAlign: 'left', marginBottom: 18 }}>
+                        <label htmlFor="verify-resend-email" className="oq-label">Account email address</label>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                            <input
+                                id="verify-resend-email"
+                                type="email"
+                                className="oq-input"
+                                value={resendEmail}
+                                onChange={(e) => setResendEmail(e.target.value)}
+                                placeholder="you@company.com"
+                                required
+                                autoComplete="email"
+                            />
+                            <button type="submit" className="oq-btn oq-btn-primary" disabled={sending} style={{ whiteSpace: 'nowrap' }}>
+                                {sending ? 'Sending...' : 'Send link'}
+                            </button>
+                        </div>
+                    </form>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+                    <Link to="/login" className="oq-btn oq-btn-secondary">
+                        Sign in
+                    </Link>
+                    {status === 'verified' && (
+                        <Link to="/dashboard" className="oq-btn oq-btn-primary">
+                            Continue to Console
+                        </Link>
+                    )}
+                </div>
             </div>
         </div>
     )
@@ -681,7 +940,13 @@ export default function App() {
                         } />
                         <Route path="/login" element={<LoginPage />} />
                         <Route path="/verify-email" element={<VerifyEmailPage />} />
+                        <Route path="/resend-verification" element={<VerifyEmailPage />} />
                         <Route path="/forgot-password" element={
+                            <Suspense fallback={null}>
+                                <ForgotPasswordPage />
+                            </Suspense>
+                        } />
+                        <Route path="/reset-password" element={
                             <Suspense fallback={null}>
                                 <ForgotPasswordPage />
                             </Suspense>

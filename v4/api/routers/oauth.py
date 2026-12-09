@@ -294,6 +294,8 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
         token = _get_or_create_oauth_user(email, info.get("name", ""), "google")
         logger.info(f"[OAuth/Google] Login: {email}")
         return _success_redirect(token)
+    except PermissionError:
+        return _err("account_disabled")
     except Exception as exc:
         logger.error(f"[OAuth/Google] user create failed: {exc}")
         return _err("user_create_failed")
@@ -369,6 +371,8 @@ async def github_callback(request: Request, code: str = "", state: str = "", err
         token = _get_or_create_oauth_user(email, name, "github")
         logger.info(f"[OAuth/GitHub] Login: {email}")
         return _success_redirect(token)
+    except PermissionError:
+        return _err("account_disabled")
     except Exception as exc:
         logger.error(f"[OAuth/GitHub] user create failed: {exc}")
         return _err("user_create_failed")
@@ -389,12 +393,12 @@ def _get_or_create_oauth_user(email: str, name: str, provider: str) -> str:
     try:
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute(f"SELECT id, role FROM users WHERE email = {ph}", (email,))
+            cur.execute(f"SELECT id, role, organization_id, is_active FROM users WHERE email = {ph}", (email,))
             row = cur.fetchone()
             cur.close()
         else:
             row = conn.execute(
-                f"SELECT id, role FROM users WHERE email = {ph}", (email,)
+                f"SELECT id, role, organization_id, is_active FROM users WHERE email = {ph}", (email,)
             ).fetchone()
     except Exception:
         row = None
@@ -403,7 +407,15 @@ def _get_or_create_oauth_user(email: str, name: str, provider: str) -> str:
 
     if row:
         row = dict(row)
-        return create_access_token(user_id=row["id"], email=email, role=row.get("role", "user"))
+        is_active = row.get("is_active", True)
+        if is_active is False or is_active == 0:
+            raise PermissionError("Account is disabled.")
+        return create_access_token(
+            user_id=row["id"],
+            email=email,
+            role=row.get("role", "owner"),
+            org_id=row.get("organization_id"),
+        )
 
     # New user  -  assign a random unguessable password (OAuth users never need it)
     user = register_user(
@@ -412,4 +424,9 @@ def _get_or_create_oauth_user(email: str, name: str, provider: str) -> str:
         name=name or email.split("@")[0],
     )
     logger.info(f"[OAuth/{provider}] Created new user: {email}")
-    return create_access_token(user_id=user["id"], email=email, role="user")
+    return create_access_token(
+        user_id=user["id"],
+        email=email,
+        role=user.get("role", "owner"),
+        org_id=user.get("organization_id"),
+    )

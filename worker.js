@@ -47,9 +47,11 @@ const ALLOWED_CORS_ORIGINS = new Set([
 
 function corsHeadersFor(request) {
   const origin = request && request.headers ? (request.headers.get("Origin") || "") : "";
-  const allowOrigin = ALLOWED_CORS_ORIGINS.has(origin) ? origin : "https://orquanta.com";
+  const isAllowed = ALLOWED_CORS_ORIGINS.has(origin);
+  const allowOrigin = isAllowed ? origin : "https://orquanta.com";
   return {
     "Access-Control-Allow-Origin": allowOrigin,
+    ...(isAllowed ? { "Access-Control-Allow-Credentials": "true" } : {}),
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
     "Access-Control-Max-Age": "86400",
@@ -68,8 +70,8 @@ const CORS_HEADERS = {
 
 const SPA_SHORTCUT_ROUTES = new Set([
   "/login", "/signin", "/register", "/signup",
-  "/forgot-password", "/verify-email", "/dashboard",
-  "/billing", "/pricing", "/models", "/jobs", "/goals",
+  "/forgot-password", "/reset-password", "/verify-email", "/resend-verification",
+  "/dashboard", "/billing", "/pricing", "/models", "/jobs", "/goals",
   "/agents", "/playground", "/profile", "/api-keys",
 ]);
 

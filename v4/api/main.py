@@ -51,7 +51,7 @@ from .routers.provider_health import router as provider_health_router
 from .websocket.agent_stream import router as ws_router
 from .middleware.auth import (
     authenticate_user, create_access_token, register_user, get_current_user,
-    decode_token, revoke_access_token,
+    decode_token, revoke_access_token, record_last_login,
 )
 from .middleware.rate_limit import rate_limit_dependency
 from .models.schemas import (
@@ -929,8 +929,11 @@ async def register(req: RegisterRequest):
     """Create a new OrQuanta user account and trigger an email verification link."""
     try:
         user = register_user(email=req.email, password=req.password, name=req.name)
-        token = create_access_token(user["id"], user["email"], user["role"], user.get("organization_id"))
+        require_verify = os.getenv("REQUIRE_EMAIL_VERIFICATION", "false").lower() == "true"
         verify_sent = _dispatch_verification_email(user["email"], user["id"])
+        token = None if require_verify else create_access_token(
+            user["id"], user["email"], user["role"], user.get("organization_id")
+        )
         return JSONResponse(status_code=201, content={
             "user_id": user["id"],
             "email": user["email"],
@@ -938,7 +941,12 @@ async def register(req: RegisterRequest):
             "token_type": "bearer",
             "email_verified": False,
             "verification_email_sent": bool(verify_sent.get("sent")),
-            "verification_required": os.getenv("REQUIRE_EMAIL_VERIFICATION", "false").lower() == "true",
+            "verification_required": require_verify,
+            "message": (
+                "Account created. Please check your inbox and verify your email before signing in."
+                if require_verify
+                else "Account created successfully."
+            ),
         })
     except ValueError as e:
         return JSONResponse(status_code=400, content={"error": str(e)})
@@ -953,6 +961,12 @@ async def login(req: LoginRequest, request: Request):
     from ..security.login_limiter import client_ip, login_limiter
     ip = client_ip(request.client.host if request.client else None,
                    request.headers.get("x-forwarded-for"))
+
+    if not req.email or "@" not in req.email or not req.password:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Enter a valid email address and password."},
+        )
 
     retry_after = login_limiter.check(ip, req.email)
     if retry_after:
@@ -973,13 +987,23 @@ async def login(req: LoginRequest, request: Request):
             content={"error": "Invalid email or password."},
         )
 
+    if user.get("is_active") is False or user.get("is_active") == 0:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"error": "This account has been disabled. Please contact support."},
+        )
+
     if os.getenv("REQUIRE_EMAIL_VERIFICATION", "false").lower() == "true" and not user.get("email_verified"):
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
-            content={"error": "Please verify your email address before signing in."},
+            content={
+                "error": "Please verify your email address before signing in.",
+                "code": "EMAIL_NOT_VERIFIED",
+            },
         )
 
     login_limiter.record_success(ip, req.email)
+    record_last_login(user["id"])
     from .middleware.auth import JWT_ACCESS_EXPIRE_MINUTES
     token = create_access_token(user["id"], user["email"], user["role"], user.get("organization_id"))
     return TokenResponse(access_token=token, expires_in=JWT_ACCESS_EXPIRE_MINUTES * 60)
@@ -1183,28 +1207,35 @@ class _ResetPasswordRequest(_BaseModel):
     new_password: str
 
 @app.post("/auth/forgot-password", tags=["Auth"], summary="Request password reset link")
-async def forgot_password(req: _ForgotPasswordRequest):
+async def forgot_password(
+    req: _ForgotPasswordRequest,
+    _: None = Depends(rate_limit_dependency),
+):
     """Accept an email, generate a time-limited reset token (1 h JWT), log it, optionally send SMTP."""
     from .middleware.auth import _get_db, _USE_PG, _ph, JWT_SECRET, JWT_ALGORITHM
     import jwt
     import secrets as _sec
+
+    target_email = (req.email or "").strip().lower()
+    if "@" not in target_email:
+        return {"success": True, "message": "If that email is registered, a reset link has been sent."}
 
     ph = _ph()
     conn = _get_db()
     try:
         if _USE_PG:
             cur = conn.cursor()
-            cur.execute(f"SELECT id, hashed_password FROM users WHERE email = {ph}", (req.email.lower(),))
+            cur.execute(f"SELECT id, hashed_password FROM users WHERE email = {ph}", (target_email,))
             row = cur.fetchone()
             cur.close()
         else:
-            row = conn.execute(f"SELECT id, hashed_password FROM users WHERE email = {ph}", (req.email.lower(),)).fetchone()
+            row = conn.execute(f"SELECT id, hashed_password FROM users WHERE email = {ph}", (target_email,)).fetchone()
     finally:
         conn.close()
 
     if row:
         payload = {
-            "sub": req.email.lower(),
+            "sub": target_email,
             "type": "reset",
             "iss": "orquanta-v4",
             "aud": _RESET_AUDIENCE,
@@ -1363,10 +1394,31 @@ def _apply_email_verification(token: str) -> dict[str, Any]:
     ph = _ph()
     conn = _get_db()
     try:
+        sel_sql = f"SELECT email_verified, email_verified_at FROM users WHERE email = {ph}"
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(sel_sql, (email,))
+            existing = cur.fetchone()
+        else:
+            existing = conn.execute(sel_sql, (email,)).fetchone()
+        if not existing:
+            if _USE_PG:
+                cur.close()
+            raise HTTPException(status_code=404, detail="Account not found.")
+        ex_dict = dict(existing)
+        if ex_dict.get("email_verified") in (True, 1):
+            if _USE_PG:
+                cur.close()
+            return {
+                "verified": True,
+                "already_verified": True,
+                "email": email,
+                "verified_at": ex_dict.get("email_verified_at") or now_iso,
+            }
+
         sql = f"UPDATE users SET email_verified = {ph}, email_verified_at = {ph}, updated_at = {ph} WHERE email = {ph}"
         params = (True, now_iso, now_iso, email)
         if _USE_PG:
-            cur = conn.cursor()
             cur.execute(sql, params)
             affected = cur.rowcount
             conn.commit()
@@ -1379,7 +1431,7 @@ def _apply_email_verification(token: str) -> dict[str, Any]:
 
     if affected == 0:
         raise HTTPException(status_code=404, detail="Account not found.")
-    return {"verified": True, "email": email, "verified_at": now_iso}
+    return {"verified": True, "already_verified": False, "email": email, "verified_at": now_iso}
 
 
 @app.post("/auth/request-verification", tags=["Auth"], summary="Request email verification link")
