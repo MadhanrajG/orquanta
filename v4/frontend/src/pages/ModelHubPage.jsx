@@ -189,8 +189,9 @@ function ModelCard({ model, onDeploy, onCheckCompat }) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.95 }}
       style={{
-        background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',
+        background: '#FFFFFF', border: '1px solid #E2E8F0',
         borderRadius: 12, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 10,
+        boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
         transition: 'border-color 0.2s, box-shadow 0.2s',
       }}
       whileHover={{ borderColor: 'rgba(124,107,240,0.35)', boxShadow: '0 4px 24px rgba(124,107,240,0.08)' }}
@@ -199,7 +200,7 @@ function ModelCard({ model, onDeploy, onCheckCompat }) {
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, justifyContent: 'space-between' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 14, fontWeight: 700, color: '#F1F5F9', whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: 14, fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap' }}>
               {model.name}
             </span>
             {model.trending && (
@@ -231,7 +232,7 @@ function ModelCard({ model, onDeploy, onCheckCompat }) {
 
       {/* Description */}
       {model.description && (
-        <p style={{ fontSize: 12, color: '#94A3B8', margin: 0, lineHeight: 1.5,
+        <p style={{ fontSize: 12, color: '#475569', margin: 0, lineHeight: 1.5,
           display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
           {model.description}
         </p>
@@ -249,8 +250,8 @@ function ModelCard({ model, onDeploy, onCheckCompat }) {
       {model.tags?.length > 0 && (
         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
           {model.tags.slice(0, 4).map(t => (
-            <span key={t} style={{ fontSize: 10, color: '#475569', background: 'rgba(255,255,255,0.04)',
-              border: '1px solid rgba(255,255,255,0.07)', borderRadius: 4, padding: '1px 7px' }}>
+            <span key={t} style={{ fontSize: 10, color: '#475569', background: '#F8FAFC',
+              border: '1px solid #E2E8F0', borderRadius: 4, padding: '1px 7px' }}>
               {t}
             </span>
           ))}
@@ -261,8 +262,8 @@ function ModelCard({ model, onDeploy, onCheckCompat }) {
       <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
         <button
           onClick={() => onCheckCompat(model)}
-          style={{ flex: 1, fontSize: 12, fontWeight: 600, color: '#94A3B8',
-            background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.09)',
+          style={{ flex: 1, fontSize: 12, fontWeight: 600, color: '#334155',
+            background: '#F8FAFC', border: '1px solid #E2E8F0',
             borderRadius: 7, padding: '7px 12px', cursor: 'pointer', display: 'flex',
             alignItems: 'center', justifyContent: 'center', gap: 5 }}
         >
@@ -333,8 +334,8 @@ function CompatibilityModal({ model, token, onClose }) {
             <div key={label}>
               <div style={{ fontSize: 11, fontWeight: 600, color: '#64748B', marginBottom: 5 }}>{label}</div>
               <select value={value} onChange={e => set(e.target.value)}
-                style={{ width: '100%', background: '#1E293B', border: '1px solid rgba(255,255,255,0.1)',
-                  borderRadius: 7, color: '#F1F5F9', fontSize: 13, padding: '7px 10px' }}>
+                style={{ width: '100%', background: '#FFFFFF', border: '1px solid #CFD5DF',
+                  borderRadius: 7, color: '#151922', fontSize: 13, padding: '7px 10px' }}>
                 {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </div>
@@ -348,7 +349,7 @@ function CompatibilityModal({ model, token, onClose }) {
         </div>}
 
         {result && !loading && (
-          <div style={{ background: 'rgba(255,255,255,0.03)', border: `1px solid ${STATUS_COLOUR[result.status]}33`,
+          <div style={{ background: '#F8FAFC', border: `1px solid ${STATUS_COLOUR[result.status]}33`,
             borderRadius: 10, padding: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
               <CompatibilityIndicator status={result.status} />
@@ -705,7 +706,7 @@ export default function ModelHubPage() {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Brain size={22} color="#7C6BF0" />
-            <h1 style={{ fontSize: 22, fontWeight: 800, color: '#F1F5F9', margin: 0 }}>Model Hub</h1>
+            <h1 style={{ fontSize: 22, fontWeight: 800, color: '#0F172A', margin: 0 }}>Model Hub</h1>
             <LiveBadge isLive={isLive} />
           </div>
           <p style={{ fontSize: 13, color: '#64748B', margin: '6px 0 0' }}>
@@ -714,9 +715,9 @@ export default function ModelHubPage() {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button onClick={() => setShowHFSearch(v => !v)}
-            style={{ fontSize: 12, fontWeight: 600, color: showHFSearch ? '#7C6BF0' : '#94A3B8',
-              background: showHFSearch ? 'rgba(124,107,240,0.1)' : 'rgba(255,255,255,0.04)',
-              border: `1px solid ${showHFSearch ? 'rgba(124,107,240,0.3)' : 'rgba(255,255,255,0.09)'}`,
+            style={{ fontSize: 12, fontWeight: 600, color: showHFSearch ? '#5B4AD1' : '#334155',
+              background: showHFSearch ? '#F5F3FF' : '#FFFFFF',
+              border: `1px solid ${showHFSearch ? 'rgba(124,107,240,0.4)' : '#E2E8F0'}`,
               borderRadius: 8, padding: '8px 14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}>
             <Download size={13} /> HF Hub
           </button>
@@ -772,8 +773,8 @@ export default function ModelHubPage() {
             onChange={e => setSearch(e.target.value)}
             placeholder="Search models..."
             style={{ width: '100%', paddingLeft: 32, paddingRight: 12, paddingTop: 9, paddingBottom: 9,
-              background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.09)',
-              borderRadius: 8, color: '#F1F5F9', fontSize: 13, boxSizing: 'border-box' }}
+              background: '#FFFFFF', border: '1px solid #CFD5DF',
+              borderRadius: 8, color: '#151922', fontSize: 13, boxSizing: 'border-box' }}
           />
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -783,9 +784,9 @@ export default function ModelHubPage() {
             return (
               <button key={cat.id} onClick={() => setCategory(cat.id)}
                 style={{ fontSize: 12, fontWeight: active ? 700 : 500,
-                  color: active ? cat.color : '#64748B',
-                  background: active ? `${cat.color}15` : 'rgba(255,255,255,0.03)',
-                  border: `1px solid ${active ? cat.color + '33' : 'rgba(255,255,255,0.08)'}`,
+                  color: active ? cat.color : '#475569',
+                  background: active ? `${cat.color}15` : '#FFFFFF',
+                  border: `1px solid ${active ? cat.color + '44' : '#E2E8F0'}`,
                   borderRadius: 7, padding: '6px 12px', cursor: 'pointer',
                   display: 'flex', alignItems: 'center', gap: 5 }}>
                 <Icon size={12} /> {cat.label}
@@ -818,7 +819,7 @@ export default function ModelHubPage() {
       {loading && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
           {[1,2,3,4,5,6].map(i => (
-            <div key={i} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)',
+            <div key={i} style={{ background: '#F8FAFC', border: '1px solid #E2E8F0',
               borderRadius: 12, padding: 20, height: 180, animation: 'shimmer 1.5s infinite' }} />
           ))}
         </div>
@@ -865,8 +866,8 @@ export default function ModelHubPage() {
         display: 'flex', alignItems: 'center', gap: 14 }}>
         <Brain size={20} color="#7C6BF0" style={{ flexShrink: 0 }} />
         <div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#F1F5F9' }}>Submit any Hugging Face model</div>
-          <div style={{ fontSize: 12, color: '#64748B', marginTop: 2 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#0F172A' }}>Submit any Hugging Face model</div>
+          <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
             Paste any HF model URL as a goal — OrQuanta will auto-configure GPU, provider and runtime.
           </div>
         </div>

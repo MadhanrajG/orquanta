@@ -109,11 +109,11 @@ function StepModel({ session, onNext, token }) {
             onClick={() => setSelected(m.model_id)}
             style={{
               ...rowStyle,
-              borderColor: selected === m.model_id ? '#7C6BF0' : 'rgba(255,255,255,0.08)',
-              background: selected === m.model_id ? 'rgba(124,107,240,0.07)' : 'rgba(255,255,255,0.02)',
+              borderColor: selected === m.model_id ? '#7C6BF0' : '#E2E8F0',
+              background: selected === m.model_id ? '#F5F3FF' : '#FFFFFF',
             }}>
             <div style={{ flex: 1, textAlign: 'left' }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#F1F5F9' }}>{m.name}</div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#0F172A' }}>{m.name}</div>
               <div style={{ fontSize: 11, color: '#64748B' }}>{m.publisher} · {m.param_count} · {m.licence}</div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
@@ -250,9 +250,9 @@ function StepProvider({ session, onNext, onBack, token }) {
           options={[['us-east-1','US East'],['us-west-2','US West'],['eu-west-1','EU West'],['ap-southeast-1','Asia Pacific']]} />
       </div>
 
-      <div style={{ padding: '14px 16px', background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8, marginBottom: 12 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: '#F1F5F9', marginBottom: 10 }}>Cost Estimate</div>
+      <div style={{ padding: '14px 16px', background: '#F8FAFC',
+        border: '1px solid #E2E8F0', borderRadius: 8, marginBottom: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: '#0F172A', marginBottom: 10 }}>Cost Estimate</div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           {[
             ['GPU Config', `${session?.gpu_count}× ${session?.gpu_model}`],
@@ -261,8 +261,8 @@ function StepProvider({ session, onNext, onBack, token }) {
             ['Region', region],
           ].map(([k, v]) => (
             <div key={k}>
-              <div style={{ fontSize: 10, color: '#475569', marginBottom: 2 }}>{k}</div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#F1F5F9' }}>{v}</div>
+              <div style={{ fontSize: 10, color: '#64748B', marginBottom: 2 }}>{k}</div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#0F172A' }}>{v}</div>
             </div>
           ))}
         </div>
@@ -340,10 +340,10 @@ function StepReview({ session, onNext, onBack, token }) {
               ['Est. Hourly', `~$${((review.gpu_count||1)*2.49).toFixed(2)}/hr`],
               ['Licence', review.licence || 'Unknown'],
             ].map(([k, v]) => (
-              <div key={k} style={{ padding: '8px 10px', background: 'rgba(255,255,255,0.02)',
-                border: '1px solid rgba(255,255,255,0.06)', borderRadius: 6 }}>
-                <div style={{ fontSize: 10, color: '#475569', marginBottom: 2 }}>{k}</div>
-                <div style={{ fontSize: 12, fontWeight: 600, color: '#F1F5F9' }}>{v}</div>
+              <div key={k} style={{ padding: '8px 10px', background: '#F8FAFC',
+                border: '1px solid #E2E8F0', borderRadius: 6 }}>
+                <div style={{ fontSize: 10, color: '#64748B', marginBottom: 2 }}>{k}</div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: '#0F172A' }}>{v}</div>
               </div>
             ))}
           </div>
@@ -414,7 +414,7 @@ function StepDeploy({ session, token }) {
         {!deployment && <div style={hintStyle}>Initiating deployment...</div>}
         {deployment && (
           <>
-            <div style={{ fontSize: 15, fontWeight: 700, color: isReady ? '#10B981' : '#F1F5F9', marginBottom: 6 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: isReady ? '#159B65' : '#0F172A', marginBottom: 6 }}>
               {statusLabel}
             </div>
             {!['ready','failed','stopped'].includes(deployment.status) && (
@@ -450,10 +450,10 @@ function StepDeploy({ session, token }) {
             </div>
           )}
 
-          <div style={{ padding: '12px 14px', background: 'rgba(255,255,255,0.02)',
-            border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#F1F5F9', marginBottom: 8 }}>Quick Start</div>
-            <pre style={{ fontSize: 11, color: '#94A3B8', margin: 0, lineHeight: 1.6, overflowX: 'auto' }}>{`from openai import OpenAI
+          <div style={{ padding: '12px 14px', background: '#F8FAFC',
+            border: '1px solid #E2E8F0', borderRadius: 8 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#0F172A', marginBottom: 8 }}>Quick Start</div>
+            <pre style={{ fontSize: 11, color: '#334155', margin: 0, lineHeight: 1.6, overflowX: 'auto' }}>{`from openai import OpenAI
 
 client = OpenAI(
     base_url="${deployment.inference_endpoint || 'https://your-deployment'}/v1",
@@ -469,7 +469,7 @@ print(response.choices[0].message.content)`}</pre>
 
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={() => navigate('/jobs')}
-              style={{ flex: 1, ...btnStyle('rgba(255,255,255,0.05)', '#94A3B8') }}>
+              style={{ flex: 1, ...btnStyle('#F1F5F9', '#334155') }}>
               View Jobs
             </button>
             <button onClick={() => navigate('/models')}
@@ -502,7 +502,7 @@ function WizardNav({ onBack, onNext, nextDisabled, nextLabel = 'Next', nextVaria
     <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
       {onBack && (
         <button onClick={onBack}
-          style={{ flex: 1, ...btnStyle('rgba(255,255,255,0.04)', '#94A3B8'), display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+          style={{ flex: 1, ...btnStyle('#F1F5F9', '#334155'), display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
           <ChevronLeft size={13} /> Back
         </button>
       )}
@@ -522,8 +522,8 @@ function SelectField({ label, value, onChange, options }) {
     <div>
       <div style={{ fontSize: 11, fontWeight: 600, color: '#64748B', marginBottom: 5 }}>{label}</div>
       <select value={value} onChange={e => onChange(e.target.value)}
-        style={{ width: '100%', background: '#1E293B', border: '1px solid rgba(255,255,255,0.1)',
-          borderRadius: 7, color: '#F1F5F9', fontSize: 13, padding: '8px 10px' }}>
+        style={{ width: '100%', background: '#FFFFFF', border: '1px solid #CFD5DF',
+          borderRadius: 7, color: '#151922', fontSize: 13, padding: '8px 10px' }}>
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </div>
@@ -669,15 +669,14 @@ export default function DeploymentWizardPage() {
       style={{ maxWidth: 680, margin: '0 auto', padding: '24px 20px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 24 }}>
         <Zap size={20} color="#7C6BF0" />
-        <h1 style={{ fontSize: 20, fontWeight: 800, color: '#F1F5F9', margin: 0 }}>Deployment Wizard</h1>
-        <span style={{ fontSize: 11, color: '#64748B', marginLeft: 4 }}>Phase 3F</span>
+        <h1 style={{ fontSize: 20, fontWeight: 800, color: '#0F172A', margin: 0 }}>Deployment Wizard</h1>
       </div>
 
       <StepProgress currentStep={step} />
 
-      <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.07)',
+      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)',
         borderRadius: 14, padding: '22px 24px' }}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: '#F1F5F9', marginBottom: 16 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: '#0F172A', marginBottom: 16 }}>
           Step {step}: {STEPS[step - 1]?.label}
         </div>
         <AnimatePresence mode="wait">

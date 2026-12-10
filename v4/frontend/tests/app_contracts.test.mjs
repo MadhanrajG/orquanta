@@ -224,3 +224,15 @@ test('Auth UX enforces password toggle, confirm password, error normalization, r
   assert.match(workerSrc, /Access-Control-Allow-Credentials/, 'Worker CORS must support credentialed cookie/OAuth requests on allow-listed origins')
   assert.match(workerSrc, /"\/reset-password"/, 'Worker shortcut routes must redirect /reset-password to /app/reset-password')
 })
+
+test('CommandPalette normalizes nav:// paths and white-first console pages maintain readable contrast', () => {
+  const cp = fs.readFileSync(path.join(SRC_DIR, 'components', 'CommandPalette.jsx'), 'utf8')
+  assert.match(cp, /onNavigate\(raw \? `\/\$\{raw\}` : '\/'\)/, 'CommandPalette must prefix nav:// targets with leading slash')
+
+  for (const page of ['BillingPage.jsx', 'DeploymentWizardPage.jsx', 'ModelHubPage.jsx', 'WebhooksPage.jsx']) {
+    const src = fs.readFileSync(path.join(SRC_DIR, 'pages', page), 'utf8')
+    assert.doesNotMatch(src, /color:\s*['"]#(f1f5f9|F1F5F9|e2e8f0|E2E8F0|cbd5e1|CBD5E1)['"]/, `${page} must not use near-white text colors on white-first canvas`)
+  }
+  const wiz = fs.readFileSync(path.join(SRC_DIR, 'pages', 'DeploymentWizardPage.jsx'), 'utf8')
+  assert.doesNotMatch(wiz, />Phase 3F</, 'DeploymentWizardPage must not render internal phase labels in JSX')
+})
