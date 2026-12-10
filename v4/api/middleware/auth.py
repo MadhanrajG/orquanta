@@ -679,3 +679,26 @@ def authenticate_user(email: str, password: str) -> Optional[dict[str, Any]]:
     finally:
         conn.close()
 
+
+def record_last_login(user_id: str) -> None:
+    """Best-effort update of users.last_login_at upon successful login."""
+    if not user_id:
+        return
+    conn = _get_db()
+    ph = _ph()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        sql = f"UPDATE users SET last_login_at = {ph}, updated_at = {ph} WHERE id = {ph}"
+        if _USE_PG:
+            cur = conn.cursor()
+            cur.execute(sql, (now_iso, now_iso, user_id))
+            conn.commit()
+            cur.close()
+        else:
+            conn.execute(sql, (now_iso, now_iso, user_id))
+            conn.commit()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+

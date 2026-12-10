@@ -184,6 +184,8 @@ def test_real_browser_journeys_a_through_f(live_browser_server: str):
         page.fill("#reg-name", "Playwright CTO")
         page.fill("#auth-email", email)
         page.fill("#auth-password", password)
+        if page.locator("#auth-confirm-password").count() > 0:
+            page.fill("#auth-confirm-password", password)
         page.click("#auth-submit")
         try:
             page.get_by_text("Submit Goal").first.wait_for(state="visible", timeout=15000)

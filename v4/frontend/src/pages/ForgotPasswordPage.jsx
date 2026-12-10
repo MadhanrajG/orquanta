@@ -7,8 +7,7 @@ import { useSearchParams, Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Mail, Lock, ArrowLeft, CheckCircle, AlertTriangle, Loader2, Eye, EyeOff, Check, Circle } from 'lucide-react'
 import OrQuantaLogo from '../components/OrQuantaLogo.jsx'
-
-const API = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
+import { API, extractApiError } from '../api.js'
 
 export default function ForgotPasswordPage() {
   const [params] = useSearchParams()
@@ -72,7 +71,8 @@ function RequestForm() {
       const res = await fetch(`${API}/auth/forgot-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+        signal: AbortSignal.timeout(30000),
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
@@ -80,11 +80,15 @@ function RequestForm() {
         setMsg(data.message || 'If an account matches that email, a reset link has been sent.')
       } else {
         setStatus('error')
-        setMsg(data.detail || 'Something went wrong. Please try again.')
+        setMsg(extractApiError(data, 'Something went wrong. Please try again.'))
       }
-    } catch {
+    } catch (err) {
       setStatus('error')
-      setMsg('Network error. Please check your connection.')
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        setMsg('Authentication service timed out while waking up. Please retry in a few seconds.')
+      } else {
+        setMsg('We could not connect to the server. Please try again.')
+      }
     }
   }
 
@@ -161,6 +165,7 @@ function ResetForm({ token }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, new_password: pw }),
+        signal: AbortSignal.timeout(30000),
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
@@ -168,11 +173,15 @@ function ResetForm({ token }) {
         setMsg(data.message || 'Password updated successfully.')
       } else {
         setStatus('error')
-        setMsg(data.detail || 'Reset link may have expired. Request a new one.')
+        setMsg(extractApiError(data, 'Reset link may have expired. Request a new one.'))
       }
-    } catch {
+    } catch (err) {
       setStatus('error')
-      setMsg('Network error. Please try again.')
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        setMsg('Authentication service timed out while waking up. Please retry in a few seconds.')
+      } else {
+        setMsg('We could not connect to the server. Please try again.')
+      }
     }
   }
 

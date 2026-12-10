@@ -23,6 +23,31 @@ export function authHeader(token) {
 }
 
 /**
+ * Safely extract a clean human-readable error message from a FastAPI / Worker
+ * JSON error payload (handling string `detail`, Pydantic validation arrays,
+ * `error`, or `message` without ever exposing `[object Object]` or tracebacks).
+ */
+export function extractApiError(body, fallback = 'Request failed. Please try again.') {
+    if (!body || typeof body !== 'object') return fallback
+    if (typeof body.detail === 'string' && body.detail.trim()) return body.detail.trim()
+    if (Array.isArray(body.detail) && body.detail.length > 0) {
+        const msgs = body.detail
+            .map((item) => {
+                if (typeof item === 'string') return item
+                if (item && typeof item.msg === 'string') {
+                    return item.msg.replace(/^Value error,\s*/i, '')
+                }
+                return ''
+            })
+            .filter(Boolean)
+        if (msgs.length > 0) return msgs.join(' · ')
+    }
+    if (typeof body.error === 'string' && body.error.trim()) return body.error.trim()
+    if (typeof body.message === 'string' && body.message.trim()) return body.message.trim()
+    return fallback
+}
+
+/**
  * Convenience: authenticated fetch with timeout (default 10s).
  */
 export async function apiFetch(path, token, options = {}, timeoutMs = 10_000) {
@@ -31,6 +56,7 @@ export async function apiFetch(path, token, options = {}, timeoutMs = 10_000) {
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
         const res = await fetch(`${API}${path}`, {
+            credentials: 'include',
             ...rest,
             headers: { ...authHeader(token), ...headers },
             signal: controller.signal,

@@ -230,10 +230,10 @@ export default function BillingPage() {
           fontSize: '0.9rem',
         }}>
           <div>
-            <span style={{ color: '#fbbf24', fontWeight: 700 }}>Billing gateway not configured. </span>
-            <span style={{ color: '#94a3b8' }}>
+            <span style={{ color: '#B45309', fontWeight: 700 }}>Billing gateway not configured. </span>
+            <span style={{ color: '#475569' }}>
               Plans are preview-only and checkout is disabled. Usage metering remains active; configure{' '}
-              <code style={{ background: 'rgba(255,255,255,0.06)', padding: '1px 6px', borderRadius: 4, fontSize: '0.85rem', color: '#e2e8f0' }}>STRIPE_SECRET_KEY</code>{' '}
+              <code style={{ background: '#FEF3C7', padding: '1px 6px', borderRadius: 4, fontSize: '0.85rem', color: '#92400E', border: '1px solid rgba(217,119,6,0.2)' }}>STRIPE_SECRET_KEY</code>{' '}
               to enable live subscriptions.
             </span>
           </div>
@@ -242,13 +242,13 @@ export default function BillingPage() {
 
       {/* Alert banner */}
       {message && (
-        <div style={{
-          background: 'rgba(99, 102, 241, 0.15)',
-          border: '1px solid rgba(99, 102, 241, 0.4)',
+        <div role="status" style={{
+          background: '#F5F3FF',
+          border: '1px solid rgba(124, 107, 240, 0.35)',
           borderRadius: '12px',
           padding: '1rem 1.5rem',
           marginBottom: '2rem',
-          color: '#a5b4fc',
+          color: '#4C1D95',
           fontSize: '0.95rem',
         }}>
           {message}
@@ -297,15 +297,16 @@ export default function BillingPage() {
       {/* Pricing Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem', marginBottom: '3rem' }}>
         {PLANS.map((plan) => (
-          <div
+              <div
             key={plan.id}
             style={{
               background: plan.popular
-                ? 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(139,92,246,0.15))'
-                : 'rgba(15, 23, 42, 0.8)',
+                ? 'linear-gradient(135deg, #F5F3FF, #EEF2FF)'
+                : '#FFFFFF',
               border: plan.popular
-                ? '2px solid rgba(139, 92, 246, 0.6)'
-                : '1px solid rgba(255,255,255,0.06)',
+                ? '2px solid rgba(124, 107, 240, 0.55)'
+                : '1px solid #E2E8F0',
+              boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)',
               borderRadius: '16px',
               padding: '2rem',
               position: 'relative',
@@ -318,12 +319,12 @@ export default function BillingPage() {
                 top: '-12px',
                 left: '50%',
                 transform: 'translateX(-50%)',
-                background: 'linear-gradient(90deg, #6366f1, #a855f7)',
+                background: 'linear-gradient(90deg, #7C6BF0, #5B4AD1)',
                 borderRadius: '20px',
                 padding: '4px 16px',
                 fontSize: '0.75rem',
                 fontWeight: 700,
-                color: 'var(--text-primary)',
+                color: '#FFFFFF',
                 whiteSpace: 'nowrap',
               }}>
                 Most Popular
@@ -335,37 +336,37 @@ export default function BillingPage() {
                 position: 'absolute',
                 top: '-12px',
                 right: '1.5rem',
-                background: 'rgba(16, 185, 129, 0.9)',
+                background: '#159B65',
                 borderRadius: '20px',
                 padding: '4px 12px',
                 fontSize: '0.7rem',
                 fontWeight: 700,
-                color: 'var(--text-primary)',
+                color: '#FFFFFF',
               }}>
                 Current Plan
               </div>
             )}
 
-            <h3 style={{ color: '#f1f5f9', fontSize: '1.4rem', fontWeight: 700, marginBottom: '0.5rem' }}>
+            <h3 style={{ color: '#0F172A', fontSize: '1.4rem', fontWeight: 700, marginBottom: '0.5rem' }}>
               {plan.name}
             </h3>
-            <p style={{ color: '#64748b', fontSize: '0.875rem', marginBottom: '1.25rem' }}>
+            <p style={{ color: '#475569', fontSize: '0.875rem', marginBottom: '1.25rem' }}>
               {plan.description}
             </p>
 
             <div style={{ marginBottom: '1.5rem' }}>
               {plan.price !== null ? (
                 <>
-                  <span style={{ fontSize: '2.75rem', fontWeight: 800, color: '#f1f5f9' }}>
+                  <span style={{ fontSize: '2.75rem', fontWeight: 800, color: '#0F172A' }}>
                     ${plan.price}
                   </span>
                   <span style={{ color: '#64748b', fontSize: '0.9rem' }}>/month</span>
-                  <div style={{ color: '#6366f1', fontSize: '0.8rem', marginTop: '0.25rem' }}>
-                    14-day free trial - No credit card required
+                  <div style={{ color: '#5B4AD1', fontSize: '0.8rem', marginTop: '0.25rem', fontWeight: 500 }}>
+                    {stripeReady ? '14-day free trial - No credit card required' : 'Preview pricing — Public Beta checkout disabled'}
                   </div>
                 </>
               ) : (
-                <span style={{ fontSize: '1.75rem', fontWeight: 800, color: '#f1f5f9' }}>
+                <span style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0F172A' }}>
                   Custom Pricing
                 </span>
               )}
@@ -378,7 +379,7 @@ export default function BillingPage() {
                   alignItems: 'flex-start',
                   gap: '0.625rem',
                   marginBottom: '0.625rem',
-                  color: '#cbd5e1',
+                  color: '#334155',
                   fontSize: '0.875rem',
                 }}>
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0, marginTop: 2 }}>
@@ -400,15 +401,15 @@ export default function BillingPage() {
                 fontWeight: 700,
                 fontSize: '0.95rem',
                 cursor: (isActivePlan(plan.id) || (!stripeReady && plan.id !== 'enterprise')) ? 'not-allowed' : 'pointer',
-                border: isActivePlan(plan.id) ? '1px solid rgba(16,185,129,0.5)' : 'none',
+                border: isActivePlan(plan.id) ? '1px solid rgba(16,185,129,0.5)' : '1px solid transparent',
                 background: isActivePlan(plan.id)
-                  ? 'rgba(16, 185, 129, 0.3)'
+                  ? 'rgba(16, 185, 129, 0.12)'
                   : (!stripeReady && plan.id !== 'enterprise')
-                    ? 'rgba(100, 116, 139, 0.25)'
+                    ? '#F1F5F9'
                     : plan.popular
-                      ? 'linear-gradient(135deg, #6366f1, #a855f7)'
-                      : 'rgba(99, 102, 241, 0.2)',
-                color: isActivePlan(plan.id) ? '#10b981' : (!stripeReady && plan.id !== 'enterprise') ? '#94a3b8' : 'white',
+                      ? 'linear-gradient(135deg, #7C6BF0, #5B4AD1)'
+                      : '#EEF2FF',
+                color: isActivePlan(plan.id) ? '#047857' : (!stripeReady && plan.id !== 'enterprise') ? '#64748B' : plan.popular ? '#FFFFFF' : '#4338CA',
                 opacity: checkoutLoading === plan.id ? 0.7 : 1,
                 transition: 'all 0.2s',
               }}
@@ -429,13 +430,14 @@ export default function BillingPage() {
 
       {/* GPU Cost Calculator */}
       <div style={{
-        background: 'rgba(15, 23, 42, 0.8)',
-        border: '1px solid rgba(255,255,255,0.06)',
+        background: '#FFFFFF',
+        border: '1px solid #E2E8F0',
         borderRadius: '16px',
         padding: '2rem',
         marginBottom: '2rem',
+        boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
       }}>
-        <h3 style={{ color: '#f1f5f9', fontWeight: 700, marginBottom: '1rem' }}>
+        <h3 style={{ color: '#0F172A', fontWeight: 700, marginBottom: '1rem' }}>
           Transparent, usage-based billing
         </h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.5rem' }}>
@@ -465,17 +467,18 @@ export default function BillingPage() {
       {/* Billing History */}
       {billingHistory.length > 0 && (
         <div style={{
-          background: 'rgba(15, 23, 42, 0.8)',
-          border: '1px solid rgba(255,255,255,0.06)',
+          background: '#FFFFFF',
+          border: '1px solid #E2E8F0',
           borderRadius: '16px',
           padding: '2rem',
+          boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
         }}>
-          <h3 style={{ color: '#f1f5f9', fontWeight: 700, marginBottom: '1.25rem' }}>
+          <h3 style={{ color: '#0F172A', fontWeight: 700, marginBottom: '1.25rem' }}>
             Recent GPU Usage
           </h3>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+              <tr style={{ borderBottom: '1px solid #E2E8F0' }}>
                 {['Date', 'Job', 'Provider', 'Cost'].map((h) => (
                   <th key={h} style={{ color: '#64748b', fontWeight: 600, padding: '0.75rem 0', textAlign: 'left', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                     {h}
@@ -485,13 +488,13 @@ export default function BillingPage() {
             </thead>
             <tbody>
               {billingHistory.map((row, i) => (
-                <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
-                  <td style={{ padding: '0.875rem 0', color: '#94a3b8', fontSize: '0.875rem' }}>{row.date}</td>
-                  <td style={{ padding: '0.875rem 0', color: '#e2e8f0', fontSize: '0.875rem' }}>{row.description}</td>
+                <tr key={i} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                  <td style={{ padding: '0.875rem 0', color: '#475569', fontSize: '0.875rem' }}>{row.date}</td>
+                  <td style={{ padding: '0.875rem 0', color: '#0F172A', fontSize: '0.875rem' }}>{row.description}</td>
                   <td style={{ padding: '0.875rem 0', fontSize: '0.875rem' }}>
                     <span style={{
-                      background: 'rgba(99,102,241,0.15)',
-                      color: '#a5b4fc',
+                      background: '#EEF2FF',
+                      color: '#4338CA',
                       borderRadius: '6px',
                       padding: '2px 8px',
                       fontSize: '0.75rem',
@@ -499,7 +502,7 @@ export default function BillingPage() {
                       {row.provider}
                     </span>
                   </td>
-                  <td style={{ padding: '0.875rem 0', color: '#10b981', fontWeight: 700, fontSize: '0.875rem' }}>
+                  <td style={{ padding: '0.875rem 0', color: '#159B65', fontWeight: 700, fontSize: '0.875rem' }}>
                     ${row.amount.toFixed(2)}
                   </td>
                 </tr>

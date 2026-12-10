@@ -19,13 +19,15 @@ class RegisterRequest(BaseModel):
     @field_validator("email", mode="before")
     @classmethod
     def normalise_email(cls, v: str) -> str:
-        """Lowercase and strip whitespace; block obviously injected values."""
+        """Lowercase, strip, validate address syntax, and block injected values."""
         import re
         v = str(v).strip().lower()
         # Block SQL/script injection  -  hyphen alone is valid in emails (user@my-domain.com)
         # Double-dash (SQL comment) is caught by the |-- branch
         if re.search(r"[<>'\"\\;]|--", v):
             raise ValueError("Invalid characters in email address")
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+            raise ValueError("Enter a valid email address.")
         return v
 
     @field_validator("name", mode="before")
@@ -38,6 +40,11 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=254)
     password: str = Field(..., max_length=128)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalise_login_email(cls, v: str) -> str:
+        return str(v or "").strip().lower()
 
 
 class TokenResponse(BaseModel):

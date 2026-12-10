@@ -958,12 +958,19 @@ def test_unonboarded_user_denied_tenant_resources(http_client):
 
 
 def test_inactive_user_denied(http_client):
-    """WP1: Inactive user is rejected by get_current_user."""
+    """WP1: Inactive user is denied new logins (403) and existing tokens rejected by get_current_user (401)."""
     import uuid as _uuid
     from v4.api.middleware import auth as auth_module
 
     email = f"inactive-{_uuid.uuid4().hex[:8]}@test.com"
     auth_module.register_user(email, "InactivePass123!", "Inactive User")
+
+    # Obtain an active token prior to deactivation so we can verify get_current_user revocation check
+    login_res = http_client.post("/auth/login", json={
+        "email": email, "password": "InactivePass123!"
+    })
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
 
     # Deactivate the user directly in the DB
     conn = auth_module._get_db()
@@ -980,14 +987,13 @@ def test_inactive_user_denied(http_client):
     finally:
         conn.close()
 
-    # Login should still work (password is correct) but get_current_user should reject
-    login_res = http_client.post("/auth/login", json={
+    # Subsequent login attempts by a deactivated account must fail closed (403)
+    blocked_login = http_client.post("/auth/login", json={
         "email": email, "password": "InactivePass123!"
     })
-    assert login_res.status_code == 200
-    token = login_res.json()["access_token"]
+    assert blocked_login.status_code == 403
 
-    # Accessing tenant resources with inactive user should fail
+    # Accessing tenant resources with a previously issued token should also fail (401)
     res = http_client.get("/api/v1/jobs", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 401, f"Inactive user accessing jobs: expected 401, got {res.status_code}"
 
